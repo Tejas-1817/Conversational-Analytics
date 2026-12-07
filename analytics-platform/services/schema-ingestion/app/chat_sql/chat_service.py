@@ -152,6 +152,13 @@ class IntentRouter:
         "what might",
         "indicate",
         "investigate",
+        "major factors",
+        "factors",
+        "drivers",
+        "replicate",
+        "differently",
+        "root cause",
+        "insights",
     )
 
     DATA_TERMS = (
@@ -543,11 +550,51 @@ class ChatService:
                 .all()
             )
 
-            conversation_context = "\n".join(
-                f"{message.role}: {message.content}"
-                for message in reversed(previous_messages)
-                if message.content
-            )[:6_000]
+            ordered_messages = list(reversed(previous_messages))
+            last_non_empty_idx: int | None = None
+            for idx, msg in enumerate(ordered_messages):
+                if (
+                    msg.role == "assistant"
+                    and getattr(msg, "generated_sql", None)
+                    and msg.generated_sql != "UNANSWERABLE"
+                ):
+                    raw_rd = getattr(msg, "result_data", None)
+                    rows_check = raw_rd.get("rows") if isinstance(raw_rd, dict) else raw_rd
+                    if isinstance(rows_check, list) and rows_check:
+                        last_non_empty_idx = idx
+
+            context_parts: list[str] = []
+            turn_num = 0
+            for idx, message in enumerate(ordered_messages):
+                if not message.content:
+                    continue
+                if message.role == "user":
+                    turn_num += 1
+                    entry = f"[Turn {turn_num}] user: {message.content}"
+                else:
+                    label = (
+                        "[LATEST NON-EMPTY RESULT] "
+                        if idx == last_non_empty_idx
+                        else ""
+                    )
+                    entry = f"{label}assistant: {message.content}"
+                    if (
+                        getattr(message, "generated_sql", None)
+                        and message.generated_sql != "UNANSWERABLE"
+                    ):
+                        entry += f"\n[Previous SQL]: {message.generated_sql}"
+                        raw_result_data = getattr(message, "result_data", None)
+                        result_rows = (
+                            raw_result_data.get("rows")
+                            if isinstance(raw_result_data, dict)
+                            else raw_result_data
+                        )
+                        if isinstance(result_rows, list) and result_rows:
+                            sample_rows = result_rows[:10]
+                            entry += f"\n[Previous Result Sample (first {len(sample_rows)} rows)]: {json.dumps(sample_rows, default=str)[:1200]}"
+                context_parts.append(entry)
+
+            conversation_context = "\n\n".join(context_parts)[-6_000:]
 
         # Multi-Tenant Safe Cache Key (Incorporating tenant_id, source_id, and domain_id)
         normalized_q = " ".join(question.strip().lower().split())
@@ -1031,6 +1078,7 @@ class ChatService:
                     question=question,
                     schema_text=schema_text,
                     dialect=source_dialect,
+                    conversation_context=conversation_context,
                 )
                 if multi_plan:
                     for item in multi_plan:
@@ -1486,6 +1534,7 @@ USER QUESTION:
                     f"{validation.message}"
                 ),
                 schema_text=schema_text,
+                conversation_context=conversation_context,
                 dialect=source_dialect,
             )
 
@@ -1506,6 +1555,7 @@ USER QUESTION:
                 candidate_sql=validated_sql,
                 schema_text=schema_text,
                 domain_context=context_layer_str,
+                conversation_context=conversation_context,
                 dialect=source_dialect,
             )
 
@@ -1554,6 +1604,7 @@ USER QUESTION:
                         + "\n---\n".join(attempted_sql)
                     ),
                     schema_text=schema_text,
+                    conversation_context=conversation_context,
                     dialect=source_dialect,
                 )
 
@@ -1575,8 +1626,75 @@ USER QUESTION:
                     attempted_sql_count=len(attempted_sql),
                 )
 
-                # Handle genuinely UNANSWERABLE queries
+        # Handle genuinely UNANSWERABLE queries
         if validated_sql == "UNANSWERABLE":
+            if "VERIFIED UPLOADED DOMAIN DOCUMENTS:" in (domain_context_str or ""):
+                doc_prompt = (
+                    "You are an evidence-grounded business analyst.\n"
+                    "The structured database schema could not directly answer this via SQL alone, "
+                    "so answer using ONLY the verified domain documents below.\n"
+                    "Cite exact document names/sections and never invent facts.\n\n"
+                    f"DOMAIN CONTEXT:\n{domain_context_str[:12000]}\n\n"
+                    f"USER QUESTION:\n{question}\n"
+                )
+                try:
+                    doc_answer = self.llm_provider.generate_text(prompt=doc_prompt, max_tokens=768)
+                    if doc_answer and doc_answer.strip():
+                        _check_cancelled()
+                        doc_follow_ups = ChatRecommender.recommend(
+                            intent="hybrid",
+                            question=question,
+                            columns=[],
+                            schema_inventory=schema_inventory,
+                        )
+                        res_conv_id = self._persist_exchange(
+                            db_session=db_session,
+                            user=user,
+                            conversation_id=conversation_id,
+                            source_id=source_id,
+                            domain_id=domain_id,
+                            question=question,
+                            answer=doc_answer.strip(),
+                            title="Domain Document Insights",
+                            intent="hybrid",
+                            sql=None,
+                            rows=[],
+                            columns=[],
+                            column_types={},
+                            visualization="text",
+                            follow_up_questions=doc_follow_ups,
+                            row_count=0,
+                            data_truncated=False,
+                            execution_time_ms=0.0,
+                        )
+                        return {
+                            "success": True,
+                            "intent": "hybrid",
+                            "conversation_id": res_conv_id,
+                            "question": question,
+                            "summary": doc_answer.strip(),
+                            "answer": doc_answer.strip(),
+                            "answer_markdown": doc_answer.strip(),
+                            "sql": None,
+                            "rows": [],
+                            "result_data": [],
+                            "columns": [],
+                            "row_count": 0,
+                            "column_count": 0,
+                            "data_truncated": False,
+                            "visualization": "text",
+                            "title": "Domain Document Insights",
+                            "statistics": {"row_count": 0, "column_count": 0, "execution_time_ms": 0},
+                            "recommended_visualization": {"visualization": "text", "title": "Domain Document Insights"},
+                            "follow_up_questions": doc_follow_ups,
+                            "execution_time_ms": 0,
+                            "generated_at": datetime.now(timezone.utc).isoformat(),
+                            "database": db_name,
+                            "column_types": {},
+                        }
+                except Exception as doc_synth_err:
+                    log.warning("domain_doc_fallback_synthesis_failed", error=str(doc_synth_err))
+
             log.info("sql_genuinely_unanswerable", question=question, database=db_name)
             
             fallback_answer = (
@@ -1673,6 +1791,7 @@ USER QUESTION:
                 failed_sql=validated_sql,
                 error_message=execution_error,
                 schema_text=schema_text,
+                conversation_context=conversation_context,
                 dialect=source_dialect,
             )
             refined_sql = self.sql_validator.validate_sql(
@@ -1727,6 +1846,7 @@ USER QUESTION:
             domain_context=domain_context_str,
             result_truncated=result_truncated,
             force_strategy_format=False,
+            conversation_context=conversation_context,
         )
 
         # 8. Recommend Visualization Type (KPI Card, Detail Card, Bar/Line/Pie Chart, Table)
@@ -1827,7 +1947,7 @@ USER QUESTION:
         # Cache verified result in Redis with 1-hour TTL (3600 seconds)
         if getattr(self, "redis_client", None) and not conversation_context:
             try:
-                if validated_sql and validated_sql != "UNANSWERABLE":
+                if validated_sql and validated_sql != "UNANSWERABLE" and row_count > 0:
                     self.redis_client.setex(
                         cache_key,
                         3600,

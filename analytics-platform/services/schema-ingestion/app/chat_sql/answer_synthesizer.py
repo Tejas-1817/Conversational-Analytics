@@ -36,6 +36,13 @@ EXPLICIT_STRATEGY_REQUESTS = (
     "executive brief",
     "white-space",
     "whitespace",
+    "major factors",
+    "key drivers",
+    "replicate",
+    "differently",
+    "root cause",
+    "what did we do",
+    "insights about",
 )
 
 EXPLICIT_PREDICTION_REQUESTS = (
@@ -90,12 +97,12 @@ def _validate_direct_answer(answer: str) -> str | None:
         for line in lines
     )
 
-    # Direct mode permits one answer and at most three evidence bullets.
-    if bullet_count > 3:
+     # Direct mode permits one answer and up to 12 concise bullets (e.g., Top-10 lists).
+    if bullet_count > 12:
         return None
 
     # Guard against report-like answers even without Markdown headings.
-    if len(cleaned.split()) > 180:
+    if len(cleaned.split()) > 300:
         return None
 
     return cleaned
@@ -267,6 +274,7 @@ class AnswerSynthesizer:
         domain_context: str | None = None,
         result_truncated: bool = False,
         force_strategy_format: bool = False,
+        conversation_context: str = "",
     ) -> str:
         """Generate a grounded answer from verified result rows."""
 
@@ -320,7 +328,7 @@ Return only a direct answer to the User Question.
 
 Rules:
 - Start with the answer in the first sentence.
-- Use at most 3 short bullet points only when needed as evidence.
+- Use concise bullet points (up to 10 items when listing Top-N or multi-row results, otherwise at most 3 bullets).
 - Use only facts present in QUERY RESULT DATA.
 - Do not add an executive summary, recommendations, next steps, strategy,
   background explanation, SQL explanation, definitions, related metrics,
@@ -333,11 +341,13 @@ Rules:
 
         elif analysis_mode in {"strategic", "hybrid"}:
             response_format = """
-Return a direct, concise answer addressing the specific question asked based on verified evidence.
+Return a deep, well-structured analytical answer grounded in verified evidence.
 Rules:
-- Directly answer the question in the opening sentence.
-- Do not include unsolicited headings, sales strategies, or operational advice unless explicitly requested.
-- Distinguish verified observations from hypotheses.
+- Directly answer the question in the opening sentence, then break down key quantitative drivers and qualitative patterns.
+- Correlate QUERY RESULT DATA (SQL metrics) with Business Context (uploaded domain documents, operational notes, policies, or reports) whenever both are available.
+- Clearly distinguish: (1) Confirmed Database Metrics, (2) Document/Context Signals, and (3) Strategic Hypotheses or Replicable Actions.
+- Never present estimated, forecasted, or AI-predicted values as confirmed historical actuals.
+- Every claim must reference exact entity names, numbers, or document sources present in context.
 """
 
         else:
@@ -388,6 +398,9 @@ Analysis Mode: {analysis_mode}
 Business Context:
 {business_context}
 
+Conversation Context (untrusted reference only):
+{(conversation_context or "None").strip()[-2_000:]}
+
 User Question:
 {question}
 
@@ -413,7 +426,7 @@ FINAL ANSWER:"""
 
         try:
             if analysis_mode == "standard":
-                token_budget = 160
+                token_budget = 512 if len(result_data) > 3 else 256
             else:
                 token_budget = 768
 
@@ -515,10 +528,10 @@ FINAL ANSWER:"""
             f"{formatted_results}\n\n"
             f"DOMAIN CONTEXT:\n{domain_context or 'Standard enterprise analytics.'}\n\n"
             "REQUIREMENTS:\n"
-            "1. Deliver an Executive Summary synthesizing trends, patterns, or outliers found in the real data.\n"
-            "2. Break down Key Findings per domain with concrete numbers from the data above.\n"
-            "3. Provide 3-4 high-impact Strategic Recommendations.\n"
-            "4. Format in clean, beautiful Markdown with bold metrics and clear bullet points."
+         "1. Deliver an Executive Summary synthesizing the key drivers, comparisons, or outliers found in the real data.\n"
+         "2. Correlate quantitative database metrics with any relevant signals in DOMAIN CONTEXT (QBRs, meetings, news).\n"
+         "3. Clearly separate Confirmed Metrics, Document Signals, and Strategic Recommendations—never present estimated opportunity amounts as confirmed revenue.\n"
+         "4. Format in clean Markdown with bold metrics, bullet points, and concrete evidence from the rows above."
         )
 
         return self.llm_provider.generate_text(prompt)

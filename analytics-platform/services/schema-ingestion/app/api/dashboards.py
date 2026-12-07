@@ -918,18 +918,22 @@ def run_insight(
     except Exception:
         db.rollback()
 
-    # Column type resolution
+    # Column type resolution - sample multiple rows and use frontend-compatible type names
     column_types = {}
     if masked_data and len(masked_data) > 0:
-        first_row = masked_data[0]
         for col in columns:
-            val = first_row.get(col)
-            if isinstance(val, (int, float)):
-                column_types[col] = "number"
-            elif isinstance(val, bool):
-                column_types[col] = "boolean"
-            else:
-                column_types[col] = "string"
+            # Check up to 5 rows to find a non-NULL value for type inference
+            detected_type = "CATEGORICAL"  # Default fallback
+            for row in masked_data[:5]:
+                val = row.get(col)
+                if val is not None:
+                    if isinstance(val, (int, float)):
+                        detected_type = "NUMERIC"
+                        break
+                    elif isinstance(val, bool):
+                        detected_type = "CATEGORICAL"  # Booleans treated as categorical
+                        break
+            column_types[col] = detected_type
 
     result_payload = {
         "status": "success",
