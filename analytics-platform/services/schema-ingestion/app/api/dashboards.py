@@ -934,6 +934,11 @@ def run_insight(
                         detected_type = "CATEGORICAL"  # Booleans treated as categorical
                         break
             column_types[col] = detected_type
+    # Column type resolution (aligned with ResultInspector for ChartRenderer)
+    column_types = {}
+    if masked_data and len(masked_data) > 0:
+        from app.engine.result_inspector import ResultInspector
+        column_types = ResultInspector.profile_dataset(masked_data, columns, sql=clean_sql).get("column_types", {})
 
     result_payload = {
         "status": "success",
