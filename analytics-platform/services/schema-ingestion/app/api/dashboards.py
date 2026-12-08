@@ -899,6 +899,22 @@ def execute_insight_for_user(
     except Exception:
         db.rollback()
 
+    # Column type resolution - sample multiple rows and use frontend-compatible type names
+    column_types = {}
+    if masked_data and len(masked_data) > 0:
+        for col in columns:
+            # Check up to 5 rows to find a non-NULL value for type inference
+            detected_type = "CATEGORICAL"  # Default fallback
+            for row in masked_data[:5]:
+                val = row.get(col)
+                if val is not None:
+                    if isinstance(val, (int, float)):
+                        detected_type = "NUMERIC"
+                        break
+                    elif isinstance(val, bool):
+                        detected_type = "CATEGORICAL"  # Booleans treated as categorical
+                        break
+            column_types[col] = detected_type
     # Column type resolution (aligned with ResultInspector for ChartRenderer)
     column_types = {}
     if masked_data and len(masked_data) > 0:

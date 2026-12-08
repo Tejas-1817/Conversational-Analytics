@@ -19,9 +19,9 @@ def _uuid_or_none(value: str | None):
 
 def replace_chunks(db: Session, chunks: list[Chunk], *, delete_document_id: str | None = None, delete_table_id: str | None = None) -> None:
     if delete_document_id:
-        db.execute(text("DELETE FROM rag_chunks WHERE document_id = :id"), {"id": delete_document_id})
+        db.execute(text("DELETE FROM rag_chunks WHERE document_id = :id"), {"id":  _uuid_or_none(delete_document_id)})
     if delete_table_id:
-        db.execute(text("DELETE FROM rag_chunks WHERE table_id = :id"), {"id": delete_table_id})
+        db.execute(text("DELETE FROM rag_chunks WHERE table_id = :id"), {"id":  _uuid_or_none(delete_table_id)})
     for chunk in chunks:
         db.execute(
             text(
@@ -58,29 +58,39 @@ def replace_chunks(db: Session, chunks: list[Chunk], *, delete_document_id: str 
 def search(db: Session, query: str, scope: RetrievalScope, limit: int) -> list[Chunk]:
     if not query.strip():
         return []
+
+    conditions = [
+        "tenant_id = CAST(:tenant_id AS uuid)",
+        "tsv @@ plainto_tsquery('english', :q)",
+    ]
+    params: dict[str, object] = {
+        "q": query[:500],
+        "tenant_id": str(scope.tenant_id),
+        "limit": int(limit),
+    }
+    if scope.source_id:
+        conditions.append("source_id = CAST(:source_id AS uuid)")
+        params["source_id"] = str(scope.source_id)
+    if scope.domain_id:
+        conditions.append("domain_id = CAST(:domain_id AS uuid)")
+        params["domain_id"] = str(scope.domain_id)
+
+    where_sql = "\n              AND ".join(conditions)
     rows = db.execute(
         text(
-            """
+            f"""
             SELECT id, tenant_id::text, source_id::text, domain_id::text, parent_id,
                    object_type, document_id::text, table_id::text, section_path, file_name, body,
                    ts_rank_cd(tsv, plainto_tsquery('english', :q)) AS rank
             FROM rag_chunks
-            WHERE tenant_id = CAST(:tenant_id AS uuid)
-              AND (:source_id IS NULL OR source_id = CAST(:source_id AS uuid))
-              AND (:domain_id IS NULL OR domain_id = CAST(:domain_id AS uuid))
-              AND tsv @@ plainto_tsquery('english', :q)
+            WHERE {where_sql}
             ORDER BY rank DESC
             LIMIT :limit
             """
         ),
-        {
-            "q": query[:500],
-            "tenant_id": scope.tenant_id,
-            "source_id": scope.source_id,
-            "domain_id": scope.domain_id,
-            "limit": limit,
-        },
+        params,
     ).mappings().all()
+
     found: list[Chunk] = []
     allowed_types = set(scope.object_types or [])
     allowed_tables = set(scope.table_ids) if scope.table_ids is not None else None

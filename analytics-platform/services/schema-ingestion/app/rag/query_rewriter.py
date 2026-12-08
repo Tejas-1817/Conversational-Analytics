@@ -27,7 +27,7 @@ Use at most {settings.rag_max_query_variants} queries.
 Resolve pronouns from the conversation. Do not add facts.
 
 CONVERSATION:
-{(conversation_context or "None")[:2000]}
+{(conversation_context or "None")[-2000:]}
 
 QUESTION:
 {question}

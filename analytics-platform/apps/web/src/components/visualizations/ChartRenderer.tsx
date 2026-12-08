@@ -756,21 +756,53 @@ export const ChartRenderer: React.FC<ChartProps> = ({
 
   const xAxisKey = resolvedXAxisKey;
 
+  const hasNumericRowValue = (col: string) =>
+    rows.some(r => {
+      const val = r[col];
+      if (typeof val === 'number') return Number.isFinite(val);
+      if (typeof val === 'string') {
+        const cleaned = val.trim().replace(/%$/, '').trim();
+        return cleaned !== '' && Number.isFinite(Number(cleaned));
+      }
+      return false;
+    });
+
   const typedYAxisKeys = hasColumnTypes
-    ? columns.filter(col => col !== xAxisKey && !isIdColumn(col) && !isCodeOrSkuCol(col) && isNumericColType(columnTypes[col]))
+    ? columns.filter(
+        col =>
+          col !== xAxisKey &&
+          !isIdColumn(col) &&
+          !isCodeOrSkuCol(col) &&
+          isNumericColType(columnTypes[col]) &&
+          hasNumericRowValue(col)
+      )
     : [];
 
-  const inferredYAxisKeys = columns.filter(col =>
-    col !== xAxisKey &&
-    !isIdColumn(col) &&
-    !isCodeOrSkuCol(col) &&
-    rows.some(r => typeof r[col] === 'number' || (typeof r[col] === 'string' && r[col].trim() !== '' && !isNaN(Number(r[col]))))
+  const inferredYAxisKeys = columns.filter(
+    col =>
+      col !== xAxisKey &&
+      !isIdColumn(col) &&
+      !isCodeOrSkuCol(col) &&
+      hasNumericRowValue(col)
   );
 
   const yAxisKeys = typedYAxisKeys.length > 0 ? typedYAxisKeys : inferredYAxisKeys;
 
-  const activeYKeys = yAxisKeys.length > 0 ? yAxisKeys : [secondCol];
+  if (yAxisKeys.length === 0) {
+    return (
+      <div style={{ width: '100%', height: '100%', minHeight: '260px', display: 'flex', flexDirection: 'column' }}>
+        <InstantFilterTable
+          data={rows}
+          columns={columns}
+          columnTypes={columnTypes}
+          truncated={Boolean((data as any)?.truncated || rows.length >= 10000)}
+          title={title}
+        />
+      </div>
+    );
+  }
 
+  const activeYKeys = yAxisKeys;
   const formatTitle = (str: string) => str.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 
   // Theme and Tooltips
@@ -1747,7 +1779,7 @@ export const ChartRenderer: React.FC<ChartProps> = ({
         : `${formatMetric(validYKeys[0])} & ${formatMetric(validYKeys[1])}`;
 
     if (xAxisKey && !validYKeys.includes(xAxisKey)) {
-      const isTime = /date|time|timestamp|month|year|day|quarter|week/i.test(xAxisKey);
+      const isTime = /(?:^|_)(date|time|timestamp|month|year|day|quarter|week)(?:_|$)/i.test(xAxisKey);
       const dimStr = formatDim(xAxisKey);
       return `${metricsStr} ${isTime ? 'over' : 'by'} ${dimStr}`;
     }

@@ -43,7 +43,7 @@ def _infer_title(question: str, columns: List[str], visualization: str, profile:
     if not profile and cols:
         for c in cols:
             low = c.lower()
-            if any(k in low for k in ["date", "time", "timestamp", "month", "year", "day", "quarter"]):
+            if re.search(r"(?:^|_)(date|time|timestamp|month|year|day|quarter|week)(?:_|$)", low):
                 time_cols.append(c)
             elif any(k in low for k in ["count", "sum", "total", "amount", "revenue", "cost", "price", "score", "rate", "pct", "risk", "num", "value", "quantity"]):
                 num_cols.append(c)
@@ -76,6 +76,8 @@ def _infer_title(question: str, columns: List[str], visualization: str, profile:
         else:
             metric_part = f"{_format_col(pure_metrics[0])} & {_format_col(pure_metrics[1])}"
     else:
+        if visualization == "table":
+            return "Query Results"
         metric_part = _format_col(cols[0]) if cols else "Query Results"
 
     # Construct Pattern A: "[Metric(s)] by/over [Dimension]"
@@ -122,26 +124,26 @@ class ChartRecommender:
             rendered_component = "NoData"
             reason = "No matching records found."
 
-        # 1b. Priority 0: Explicit user chart request in the prompt
-        elif any(k in (question or "").lower() for k in ["bar chart", "bar graph", "horizontal bar", "column chart"]):
+        # 1b. Priority 0: Explicit user chart request in the prompt (only when plottable numeric data exists)
+        elif len(num_cols) > 0 and any(k in (question or "").lower() for k in ["bar chart", "bar graph", "horizontal bar", "column chart"]):
             visualization = "bar_chart"
             chart_type = "bar_chart"
             rendered_component = "BarChart"
             reason = "User explicitly requested a bar chart."
 
-        elif any(k in (question or "").lower() for k in ["line chart", "line graph", "trend chart", "timeseries", "over time"]):
+        elif len(num_cols) > 0 and any(k in (question or "").lower() for k in ["line chart", "line graph", "trend chart", "timeseries", "over time"]):
             visualization = "line_chart"
             chart_type = "line_chart"
             rendered_component = "LineChart"
             reason = "User explicitly requested a line chart or trend."
 
-        elif any(k in (question or "").lower() for k in ["pie chart", "donut chart", "pie", "share of", "percentage distribution"]):
+        elif len(num_cols) > 0 and any(k in (question or "").lower() for k in ["pie chart", "donut chart", "pie", "share of", "percentage distribution"]):
             visualization = "pie_chart"
             chart_type = "pie_chart"
             rendered_component = "PieChart"
             reason = "User explicitly requested a pie/donut chart."
 
-        elif any(k in (question or "").lower() for k in ["area chart"]):
+        elif len(num_cols) > 0 and any(k in (question or "").lower() for k in ["area chart"]):
             visualization = "area_chart"
             chart_type = "area_chart"
             rendered_component = "AreaChart"
@@ -193,7 +195,7 @@ class ChartRecommender:
             reason = "Two-dimensional matrix density distribution."
 
         # 7. Treemap (Hierarchical Category Area Mapping)
-        elif any(kw in (question or "").lower() for kw in ["treemap", "hierarchical", "nested", "allocation", "portfolio", "budget breakdown", "sub-category", "breakdown"]) and len(cat_cols) >= 1 and rc >= 3:
+        elif any(kw in (question or "").lower() for kw in ["treemap", "hierarchical", "nested", "allocation", "portfolio", "budget breakdown", "sub-category", "breakdown"]) and len(cat_cols) >= 1 and len(num_cols) > 0 and rc >= 3:
             visualization = "treemap"
             chart_type = "treemap"
             rendered_component = "Treemap"
@@ -249,7 +251,7 @@ class ChartRecommender:
         # -------------------------------------------------------------
 
         # 12. Percentage / Share -> Pie Chart
-        elif (len(pct_cols) > 0 or any(kw in (question or "").lower() for kw in ["percentage", "share", "distribution", "proportion"])) and 2 <= rc <= 10:
+        elif (len(pct_cols) > 0 or (len(num_cols) > 0 and any(kw in (question or "").lower() for kw in ["percentage", "share", "distribution", "proportion"]))) and 2 <= rc <= 10:
             visualization = "pie_chart"
             chart_type = "pie_chart"
             rendered_component = "PieChart"
@@ -263,7 +265,7 @@ class ChartRecommender:
             reason = "Time-series trend analysis."
 
         # 14. Top-N Ranking (ORDER BY + LIMIT) -> Horizontal Leaderboard / Bar
-        elif is_top_n and rc > 1:
+        elif is_top_n and len(num_cols) > 0 and rc > 1:
             visualization = "horizontal_bar"
             chart_type = "horizontal_bar"
             rendered_component = "Leaderboard"
@@ -283,8 +285,8 @@ class ChartRecommender:
             rendered_component = "DataGrid"
             reason = "Large or wide dataset default to paginated table."
 
-        # 17. General multi-column fallback
-        elif rc > 1 and cc >= 2:
+        # 17. General multi-column fallback (only chart if numeric metrics exist; otherwise table)
+        elif rc > 1 and cc >= 2 and len(num_cols) > 0:
             visualization = "bar_chart"
             chart_type = "bar_chart"
             rendered_component = "BarChart"

@@ -1169,9 +1169,26 @@ export const ChatInterface = () => {
                           resolvedType = m.recommended_visualization;
                         }
 
-                        // 1. Explicit prompt override: If user asked for a specific chart, prioritize it
+                        // Resolve column_types first so chart overrides only trigger when plottable numeric columns exist
+                        const columnTypes: Record<string, string> =
+                          m.column_types ||
+                          (m.result_data && typeof m.result_data === 'object' && !Array.isArray(m.result_data) ? m.result_data.column_types : undefined) ||
+                          (m.recommended_visualization && typeof m.recommended_visualization === 'object' ? m.recommended_visualization.profile?.column_types : undefined) ||
+                          {};
+
+                        const hasColumnTypes = Object.keys(columnTypes).length > 0;
+                        const isIdOrCodeCol = (col: string) => /(_id|^id|_pk|_fk|_sku|sku|_code|code|_uuid|uuid|hash)$/i.test(col.trim());
+                        const hasPlottableNumericCol = cols.some((col: string) => {
+                          if (isIdOrCodeCol(col)) return false;
+                          if (hasColumnTypes) {
+                            return columnTypes[col] === 'NUMERIC' || columnTypes[col] === 'PERCENTAGE';
+                          }
+                          return rows.some((r: any) => typeof r[col] === 'number' || (typeof r[col] === 'string' && r[col].trim() !== '' && !isNaN(Number(r[col]))));
+                        });
+
+                        // 1. Explicit prompt override: Only force chart types when plottable numeric data exists
                         const qLower = (m.question || '').toLowerCase();
-                        if (rows.length > 0 && cols.length >= 2) {
+                        if (rows.length > 0 && cols.length >= 2 && hasPlottableNumericCol) {
                           if (qLower.includes('bar chart') || qLower.includes('bar graph') || qLower.includes('horizontal bar')) {
                             resolvedType = 'bar_chart';
                           } else if (qLower.includes('line chart') || qLower.includes('line graph') || qLower.includes('trend') || qLower.includes('over time')) {
@@ -1183,22 +1200,16 @@ export const ChatInterface = () => {
                           }
                         }
 
-                        // 2. Fallback heuristic: Clean comparative datasets (2 to 5 columns, <= 20 rows) render as Bar Chart instead of raw table
+                        // 2. Fallback heuristic: Only promote tables to Bar Chart when plottable numeric metrics exist
                         if (!resolvedType || resolvedType === 'table') {
                           if (rows.length === 1 && cols.length === 1) resolvedType = 'kpi_card';
                           else if (rows.length === 1 && cols.length > 1) resolvedType = 'detail_card';
-                          else if (rows.length > 1 && rows.length <= 20 && cols.length >= 2 && cols.length <= 5) resolvedType = 'bar_chart';
+                          else if (hasPlottableNumericCol && rows.length > 1 && rows.length <= 20 && cols.length >= 2 && cols.length <= 5) resolvedType = 'bar_chart';
                           else resolvedType = resolvedType || 'table';
                         }
 
                         const cardTitle = m.title || (m.result_data && m.result_data.title) || (m.recommended_visualization && typeof m.recommended_visualization === 'object' ? m.recommended_visualization.title : undefined) || m.question;
 
-                        // Resolve column_types from API response or persisted result_data
-                        const columnTypes: Record<string, string> =
-                          m.column_types ||
-                          (m.result_data && typeof m.result_data === 'object' && !Array.isArray(m.result_data) ? m.result_data.column_types : undefined) ||
-                          (m.recommended_visualization && typeof m.recommended_visualization === 'object' ? m.recommended_visualization.profile?.column_types : undefined) ||
-                          {};
 
                         const containerHeight = resolvedType === 'kpi_card' ? '180px' : (resolvedType === 'detail_card' ? '220px' : (resolvedType === 'multi_kpi' ? '160px' : '380px'));
                         const isAutoHeight = resolvedType === 'kpi_card' || resolvedType === 'detail_card' || resolvedType === 'multi_kpi' || resolvedType === 'table';
@@ -1820,10 +1831,12 @@ export const ChatInterface = () => {
                             textAlign: 'left',
                           }}
                         >
+                          <Database size={14} style={{ color: selectedSourceId === s.id ? 'var(--primary)' : 'var(--text-muted)' }} />
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
                             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{s.database_name} ({s.type})</div>
                           </div>
+                          {selectedSourceId === s.id && <span style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 700 }}>✓</span>}
                         </button>
                       ))}
                       {sources.length === 0 && (
@@ -1872,6 +1885,7 @@ export const ChatInterface = () => {
                               <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rName}</div>
                               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.url}</div>
                             </div>
+                            {selectedSourceId === r.repo_id && <span style={{ fontSize: '0.75rem', color: '#ec4899', fontWeight: 700 }}>✓</span>}
                           </button>
                         );
                       })}

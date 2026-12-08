@@ -1,129 +1,115 @@
 # Conversational Analytics Platform & Code Intelligence
 
-An enterprise-grade, locally-deployable **AI Conversational Analytics & Code Intelligence Platform** that transforms natural language questions into deterministic SQL queries, interactive visualizations, and deep repository architecture insights using **GraphRAG (Neo4j + ChromaDB)**.
+An enterprise-grade, multi-tenant **AI Conversational Analytics & Code Intelligence Platform** that transforms natural-language business questions into validated read-only SQL queries, interactive visualizations, live dashboards, domain-document insights, and deep Git repository architecture analysis.
 
-Built with a **Local-First**, privacy-focused architecture powered by an AI Semantic Engine, dynamic web interface, automated multi-stage database ingestion, and Git repository AST knowledge graphs.
-
----
-
-## 🌟 Key Features
-
-### 🧬 GraphRAG Code Intelligence & Repository Knowledge Graph
-- **Git Repository Ingestion**: Connect public or private Git repositories (HTTPS/SSH) with automated cloning, branch tracking, and background indexing.
-- **AST Code Parsing**: Multi-language AST parser (Python, TypeScript, JavaScript, Go, Rust, Java) that extracts classes, functions, docstrings, parameter signatures, return types, call graphs, and module imports.
-- **Neo4j Code Knowledge Graph**: Automatically structures codebases into a high-performance graph schema:
-  - **Nodes**: `Repository`, `File`, `Class`, `Function`, `Import`
-  - **Relationships**: `DEFINES`, `DEFINES_METHOD`, `CALLS`, `INHERITS`, `IMPORTS`
-- **AST-Aware Code Chunking**: Semantically chunks source code at function, class, and module boundaries (never arbitrary line slicing) with intelligent exclusion of translation directories (`docs/zh`, `docs/fr`, etc.) and test fixtures.
-- **Hybrid GraphRAG Retrieval Engine**: Combines fuzzy entity extraction and Cypher graph traversal in Neo4j with semantic vector retrieval in ChromaDB.
-- **Deep Code Analysis UI**: Expandable **Retrieved Code Snippets** accordion, **Graph Architecture Relationships** tree, and interactive chips for referenced files and AST symbols.
+Built with a **hybrid local-first & cloud-ready** architecture featuring **Hybrid RAG v2** (ChromaDB + PostgreSQL Full-Text Search + FlashRank), **Docling** document ingestion, **Neo4j GraphRAG** for Code Intelligence, and multi-provider LLM support (**Gemini**, **Ollama**, and **HuggingFace**).
 
 ---
 
-### 🤖 Conversational AI & Natural Language Engine (Text-to-SQL)
-- **Deterministic 5-Stage Chat Pipeline**: `Parsing Question` ➔ `Entity Resolution` ➔ `Query Planning` ➔ `SQL Compilation & Execution` ➔ `Response Generation`.
-- **Intelligent Intent Router**: Classifies incoming queries into `data`, `strategy`, or `hybrid` requests, preventing rigid NLU validation errors.
-- **Collapsible ThoughtSpot & Copilot UI**: Modern assistant message layout featuring an Executive Summary, Primary Visualization, Collapsible `▶ Show Generated SQL Query` accordion, and Collapsible `▶ View Raw Data Grid` accordion.
-- **Unified Source Switcher**: Seamlessly toggle between connected relational databases, materialized Excel workbooks, and Git code repositories in a single unified chat interface.
-- **Persistent Chat History**: User and assistant messages across both SQL analytics and Code Intelligence turns are persisted in PostgreSQL (`conversations` and `conversation_messages` tables), preserving chat threads across page reloads and tab navigation.
-- **Full Trace Transparency**: Live step-by-step progress stepper and expandable execution trace detailing latency, schema matches, and generated SQL.
+## Key Features
+
+### 1. Conversational Analytics & Multi-Turn Text-to-SQL (`app/chat_sql/`)
+- **Context-Aware Multi-Turn Conversations**: Persists user questions, assistant responses, `generated_sql`, and structured `result_data` per conversation (`conversations` and `conversation_messages` tables). Supports `[Turn N]` and `[LATEST NON-EMPTY RESULT]` anchoring so follow-up questions (e.g., *"From these, show only..."*, *"Sort them by..."*, *"From the original top 10..."*) preserve prior entity subsets and CTE filters across SQL generation, `review_sql`, `refine_sql`, `plan_multi_queries`, and `AnswerSynthesizer`.
+- **Intent Classification & Multi-Query Planning**: Classifies questions into `data`, `strategy`, `hybrid`, or `schema_analytics_overview`, decomposing complex strategic questions into multiple focused SQL sub-queries (`plan_multi_queries`).
+- **Offline AST Validation & Self-Correction Loop**: Validates generated SQL with `sqlglot` against the connected dialect and authorized table catalog (`SQLValidator`), runs semantic SQL review (`review_sql`), preflights queries, and performs bounded correction retries (`refine_sql`).
+- **Domain Document Fallback**: When a question is `UNANSWERABLE` from database tables alone, falls back to retrieved Domain Knowledge Base documents to synthesize grounded answers with document citations.
+- **Multi-Tenant Redis Cache**: Caches standalone non-empty root query results per `(tenant_id, source_id, domain_id, question)` while bypassing cache for follow-up turns.
+- **Copilot Chat UI**: Features streaming SSE responses, collapsible **Show Generated SQL Query** and **View Raw Data Grid** accordions, suggested follow-ups, feedback thumbs up/down, and a unified source switcher across databases, Excel workbooks, domains, and Git repositories.
 
 ---
 
-### 📊 Enterprise 5-Phase Visualization Recommendation Pipeline
-- **Phase 1 — Result Inspection (`ResultInspector`)**: Automatic dataset profiling and column type classification into `NUMERIC`, `CATEGORICAL`, `TIME_SERIES`, and `PERCENTAGE`, with query intent analysis for aggregate functions and Top-N rankings.
-- **Phase 2 — Visualization Recommendation (`ChartRecommender`)**: Deterministic rules engine with 100% confidence scoring (`1.0`) and title inference:
-  - 👥 **KPI Card** (`KPICard`): Single aggregate metric display.
-  - 🔢 **Multi KPI Cards** (`MultiKPICards`): Grid of individual metric cards for multi-scalar queries.
-  - 🏆 **Entity Detail Card** (`DetailCard`): Key-value attribute cards for single entity lookups.
-  - 🥇 **Horizontal Leaderboard** (`Leaderboard`): Horizontal ranked bar chart with rank badges (1, 2, 3...) for Top-N queries.
-  - 📊 **Bar Chart** (`BarChart`): Vertical bar chart for categorical aggregations.
-  - 📈 **Line Chart** (`LineChart`): Area/Line trend chart with date formatting.
-  - 🥧 **Pie Chart** (`PieChart`): Donut/Pie chart with custom slice labels.
-  - 📑 **Data Grid** (`DataGrid`): Interactive Table with search filter, column sorting, pagination, and CSV Export.
-  - ⚠️ **No Records Found** (`NoData`): Clean alert banner when 0 records match.
-- **Phase 3 — Unified Analytics Payload**: Appends `visualization`, `title`, `profile`, `statistics`, and `recommended_visualization` to API response DTOs.
-- **Phase 4 — Stateless Frontend Renderer**: Pure React renderers for all 8 visual types.
-- **Phase 5 — Validation Suite**: End-to-end verification across multi-schema test suites.
+### 2. Hybrid RAG v2 & Domain Knowledge Base (`app/rag/`, `app/api/domains_router.py`)
+- **Hybrid Retrieval Pipeline (`rag_pipeline_v2`)**: Combines LLM query rewriting (`query_rewriter.py`), dense vector retrieval in ChromaDB (`v2` collections), PostgreSQL full-text sparse search (`rag_chunks` table, `018_rag_chunks.sql`), Reciprocal Rank Fusion (`hybrid.py`), and FlashRank cross-encoder reranking (`ms-marco-MiniLM-L-12-v2`).
+- **Docling Document Parsing (`app/services/domain_parser.py`)**: Ingests PDF, DOCX, XLSX, CSV, Markdown, HTML, PPTX, and TXT files into Domains, extracting structured sections, parent-child chunks, and LLM-extracted business glossary terms (`DomainTerm`).
+- **On-Device & Cloud Vector Storage (`app/embeddings/`)**: Supports local SentenceTransformers (`all-MiniLM-L6-v2`) embeddings with ChromaDB in `local`, `cloud` (Chroma Cloud), or `ephemeral` mode, plus approved feedback learning loops.
 
 ---
 
-### 📈 Interactive Dashboards & Live Saved Insights (Phase 1 & Phase 2)
-- **Multi-Answer Bulk Save from Chat**: Select multiple answers with visualizations or tables via the "In this chat" drawer and add them simultaneously to an existing or new dashboard in a single transaction (`POST /dashboards/bulk-save`), with automatic free position placement and duplicate query detection.
-- **Dashboard Tabs**: Split dashboards into named tabs with URL deep-linking (`?tab=<id>`), tab reordering, and cross-tab widget move and clone actions. Single-tab dashboards maintain a clean tabless layout; the first tab addition automatically migrates existing widgets to a "Main" tab.
-- **Narrative Text Widgets & Overview Section**: Add Markdown text widgets alongside charts with strict security controls (raw HTML rejected/escaped, links limited to `http`, `https`, and `mailto`). Includes a collapsible executive **Overview Summary** at the top of each dashboard with client-side collapse persistence.
-- **Instant Table Filters (`InstantFilterTable`)**: In-place filtering with value checklists, row counts, search, and `(Blank)` support, plus column hiding with 1-column protection and an active filter reset bar. Enforces a 10,000-row execution limit with visible truncation badges.
-- **Dual-Axis Combo Charts**: Support for dual-y-axes charts (bar + line, area + bar) driven by versioned layout specs (`schema_version: 1`). Automatically suggested by `ChartRecommender` on disparate metric scales and editable via the widget configuration modal.
-- **Permission-Fingerprinted Result Cache & Freshness**: Fast Redis/memory caching scoped to viewer permissions (`dashcache:{tenant}:{user}:{perm_hash}:{insight}:{sql_hash}`). Re-verifies source and table permissions on every fetch. Dashboard header displays **Data as of <time>** computed from the oldest result with cached badges, plus a one-click **Refresh data** action that bypasses the cache.
-- **Playground Dashboard Model**: Drag-and-drop responsive grid layouts (`react-grid-layout`), widget renaming, duplication, and instant chart switching (Table, Bar, Line, Pie, Combo).
-- **Dynamic Live Query Execution**: Dashboards execute live queries dynamically on load (`POST /dashboards/insights/{id}/run`) using short-lived read-only database connections with statement timeouts.
-- **Viewer-Level RBAC & Lock States**: Table permissions checked via `sqlglot` AST parsing. When viewers lack access to underlying tables, widgets gracefully display an explanatory locked placeholder without leaking data.
-- **Governance Separation**: Saving personal insights does not auto-promote SQL into `ApprovedSQLExample`, keeping semantic layer administration clean and privileged.
-- **Privacy & Visibility Scoping**: Supports `private` dashboards (author and tenant admins only) and `published` dashboards (all tenant members read-only), with strict read-only enforcement for `VIEWER` (Observer) roles.
-
----
-- **On-Device Embedding Engine**: High-performance local sentence-transformers model (`all-MiniLM-L6-v2`) running on-device with zero cloud API latency or costs.
-- **Tenant-Isolated Vector Storage**: Persistent ChromaDB vector collections (`ChromaStore`) isolated strictly per `tenant_id` and `repo_id`.
-- **Automated Schema Snapshot & Vector Sync**: Ingesting database schemas exports versioned PII-masked DDL snapshots (`v1.json`, `.txt`), generates embeddings, and syncs vector records to ChromaDB.
-- **Feedback Learning Loop**: Embeds approved chat feedback examples into vector memory to continuously improve semantic RAG precision.
+### 3. Enterprise Visualization Pipeline & Live Dashboards (`app/engine/`, `ChartRenderer.tsx`)
+- **Result Inspection & Deterministic Recommendation (`ResultInspector` + `ChartRecommender`)**: Profiles columns into `NUMERIC`, `PERCENTAGE`, `TIME_SERIES`, and `CATEGORICAL` using token-boundary rules and strict numeric value verification so non-numeric/text results safely render as interactive tables (`InstantFilterTable`) rather than blank charts.
+- **Supported Visuals (ECharts + React)**:
+  - **KPI Card**, **Multi-KPI Cards**, **Entity Detail Card**
+  - **Bar Chart**, **Horizontal Leaderboard**, **Line Chart**, **Area Chart**, **Pie / Donut Chart**
+  - **Dual-Axis Combo Chart** (`schema_version: 1`), **Scatter**, **Pareto (80/20)**, **Funnel**, **Heatmap**, **Treemap**, **Gantt**, and **Geo Map**
+  - **Interactive Data Grid (`InstantFilterTable`)** with per-column value checklists, search, sorting, column hiding, `(Blank)` filtering, 10,000-row cap alerts, PNG image download, and CSV export
+- **Live Dashboards & Tabs (`app/api/dashboards.py`)**:
+  - Multi-answer bulk save from chat (`POST /dashboards/bulk-save`), drag-and-drop grid layouts (`react-grid-layout`), named multi-tab dashboards (`?tab=<id>`), narrative Markdown text widgets, and collapsible overview summaries.
+  - Permission-fingerprinted live query cache (`dashcache:{tenant}:{user}:{perm_hash}:{insight}:{sql_hash}`) with one-click refresh, read-only execution (`POST /dashboards/insights/{id}/run`), `private` / `published` scoping, and locked widget placeholders when table RBAC denies access.
 
 ---
 
-### 📁 Multi-Source Ingestion (Relational DBs & Excel)
-- **Relational Connectors**: Ingest schemas and execute queries against PostgreSQL, MySQL, SQLite, and Snowflake.
-- **Zero-Config Excel (.xlsx) Ingestion**: Upload multi-sheet `.xlsx` files with automatic sheet preview, column type detection, and read-only SQLite materialization (`?mode=ro`).
-- **Heuristic Relationship Discovery**: Automatic cross-table and cross-sheet join path detection based on foreign key naming conventions and column overlap.
+### 4. Multi-Source Connectors & Semantic Layer (`app/connectors/`, `app/ingestion/`, `app/semantic/`)
+- **Supported Data Sources (`app/connectors/registry.py`)**:
+  - **PostgreSQL** (`postgres`)
+  - **MySQL** (`mysql`)
+  - **Microsoft SQL Server / T-SQL** (`mssql`)
+  - **Amazon Redshift** (`redshift`)
+  - **Excel Workbooks** (`.xlsx`, materialized into read-only SQLite `?mode=ro`)
+- **Automated 5-Stage Ingestion**: Catalog introspection -> PII-masked sampled profiling -> FK/naming/value-overlap/LLM relationship detection -> column role classification -> copy-on-write versioned semantic layer generation (`metrics`, `dimensions`, `synonyms`, `business_glossary`).
 
 ---
 
-### 🛡️ Security, Safety & Audit Infrastructure
-- **Offline AST SQL Validation (`sqlglot`)**: Pre-execution AST validation against PostgreSQL/MySQL dialects to reject syntax errors and hallucinated columns.
-- **Strict Mutation Blacklisting**: Immediate rejection of destructive statements (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `TRUNCATE`).
-- **Encrypted Credentials**: Stored database passwords and Git access tokens are encrypted at rest using Fernet symmetric encryption.
-- **Multi-Tenant Isolation**: Strict `tenant_id` scoping across all API endpoints, database queries, Neo4j graphs, and vector collections.
-- **Audit Logging & Telemetry**: Microsecond latency tracking, estimated token metrics, and execution history capture.
+### 5. GraphRAG Code Intelligence (`app/code_intel/`)
+- **Git Repository Ingestion**: Clones public or private Git repositories and tracks branch updates via background RQ workers.
+- **Multi-Language AST Parsing & Neo4j Knowledge Graph**: Parses Python, TypeScript, JavaScript, Go, Rust, and Java into `Repository`, `File`, `Class`, `Function`, and `Import` nodes connected by `DEFINES`, `DEFINES_METHOD`, `CALLS`, `INHERITS`, and `IMPORTS` relationships.
+- **Hybrid Code Retrieval UI**: Combines Neo4j Cypher graph traversal with ChromaDB AST-chunk vectors, displaying retrieved code snippets, graph architecture relationships, and referenced symbols.
 
 ---
 
-## 🛠️ Architecture & Tech Stack
+### 6. Enterprise Security, RBAC & Multi-Tenancy (`app/api/deps.py`, `app/main.py`)
+- **Strict Read-Only Connections**: External database registration rejects credentials with write/DDL privileges and enforces read-only sessions + statement timeouts (`statement_timeout_ms`).
+- **Outbound Network Policy (`app/connectors/network_policy.py`)**: Guards customer DB connections against SSRF/loopback access (`DATABASE_ALLOW_LOOPBACK`, `DATABASE_ALLOWED_PRIVATE_CIDRS`).
+- **AST SQL Safety**: `sqlglot` rejects non-`SELECT`/`WITH` statements, mutations (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `TRUNCATE`), and unauthorized tables.
+- **Auth & Access Control**: JWT access + refresh tokens, optional OIDC/SSO (`OIDC_ENABLED`), scoped API keys, RBAC roles (`ADMIN`, `ANALYST`, `USER`, `VIEWER`), granular per-source/per-table/per-domain ACLs, and tenant isolation across Postgres, ChromaDB, Redis, and Neo4j.
+- **Credential Encryption & Hardening**: Fernet symmetric encryption or HashiCorp Vault (`SECRET_BACKEND=vault`), OWASP security headers middleware, CORS allowlists, request size limits, and `slowapi` rate limiting.
+
+---
+
+## Architecture & Tech Stack
 
 | Component | Technologies |
 | :--- | :--- |
-| **Frontend UI** | React 18, TypeScript, Vite, Tailwind CSS / Vanilla HSL Design Tokens, Lucide Icons, Recharts, React Markdown + GFM |
-| **Backend API** | Python 3.10+ / 3.13, FastAPI, SQLAlchemy 2.0 ORM, Pydantic v2, Structlog, Sqlglot, Pandas, OpenPyXL |
-| **Graph Database** | **Neo4j** (Cypher query language, APOC, AST code graph traversal) |
-| **Vector Storage** | **ChromaDB** (Persistent vector collections per tenant/repo) |
-| **Embeddings** | **SentenceTransformers** (`all-MiniLM-L6-v2`, 384 dimensions, local execution) |
-| **LLM Engine** | **Gemini** (2.5 Flash) / **Ollama** (Local fallback: `llama3`, `deepseek-r1`, `mistral`, `qwen`) |
-| **Task Queue** | **RQ (Redis Queue)** + Redis for background schema ingestion & Git repository sync |
-| **Metadata DB** | **PostgreSQL** (Conversations, Messages, Data Sources, Users, Tenants, Insights) |
+| **Frontend UI** | React 19, TypeScript, Vite 8, ECharts (`echarts`, `echarts-for-react`), `react-grid-layout`, React Router 7, Lucide Icons, `react-markdown` + `remark-gfm`, Vitest + Testing Library, Oxlint |
+| **Backend API** | Python 3.10+ / 3.13, FastAPI, SQLAlchemy 2.0 ORM, Pydantic v2, Structlog, `sqlglot`, Pandas, OpenPyXL |
+| **Document & RAG Pipeline** | Docling, SentenceTransformers (`all-MiniLM-L6-v2`), FlashRank (`ms-marco-MiniLM-L-12-v2`), ChromaDB (local / Chroma Cloud), PostgreSQL FTS (`rag_chunks`) |
+| **Graph Database** | Neo4j (Cypher AST code knowledge graph for Code Intelligence) |
+| **LLM Providers** | Gemini, Ollama (local models), HuggingFace, Mock |
+| **Task Queue & Cache** | Redis + RQ (`app.worker`) for background ingestion, plus Redis query/dashboard caches |
+| **Metadata DB** | PostgreSQL 16 (`migrations/001_init.sql` through `020_dashboards_phase2_tabs_and_widgets.sql`) |
 
 ---
 
-## 🚀 Quickstart & Local Deployment Guide
+## Quickstart & Local Deployment
 
 ### Prerequisites
-- **Node.js**: v18+
-- **Python**: 3.10+ / 3.13
-- **Redis**: Running on `localhost:6379` (or `6380`)
-- **Neo4j**: Running on `bolt://localhost:7687` (Username: `neo4j`, Password: `password`)
-- **PostgreSQL**: Running on `localhost:5432`
+- **Node.js** 18+
+- **Python** 3.10+ (tested on 3.13)
+- **Docker** (or local PostgreSQL 16 & Redis 7)
+- *(Optional)* **Neo4j** if using Code Intelligence Git repository GraphRAG
+- *(Optional)* **Ollama** locally, or a **Gemini** / **HuggingFace** API key
 
 ---
 
-### Step 1: Start Infrastructure (Redis, Neo4j, Postgres)
+### Step 1: Start Infrastructure (PostgreSQL & Redis)
 
-If using Docker Compose:
+From `services/schema-ingestion`:
 
 ```bash
-docker compose up -d redis neo4j postgres
+cd services/schema-ingestion
+docker compose up -d metadata-db redis
 ```
+
+*(Optional)* Start the sample PostgreSQL source database (`demo-source-db` on port `5443`):
+
+```bash
+docker compose up -d demo-source-db
+```
+
+Docker Compose exposes `metadata-db` on host port **`5442`** and `redis` on host port **`6380`** by default.
 
 ---
 
-### Step 2: Backend Setup & Seed Data
-
-Navigate to the `services/schema-ingestion` directory:
+### Step 2: Configure & Start the Backend (`services/schema-ingestion`)
 
 ```bash
 cd services/schema-ingestion
@@ -132,81 +118,111 @@ cd services/schema-ingestion
 python -m venv venv
 
 # Windows (PowerShell):
-venv\Scripts\activate
-# Mac/Linux:
+.\venv\Scripts\Activate.ps1
+# macOS/Linux:
 # source venv/bin/activate
 
 # Install dependencies
 pip install -r requirements.txt
 pip install -r requirements-dev.txt
 
-# Run migrations & seed demo tenant/user data
+# Copy environment template and configure METADATA_DB_URL, JWT_SECRET, ENCRYPTION_KEY, LLM_PROVIDER, etc.
+cp .env.example .env
+```
+
+Generate a Fernet encryption key and JWT secret for `.env`:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+python -c "import secrets; print(secrets.token_hex(64))"
+```
+
+Apply database migrations / seed demo data if starting with a fresh database:
+
+```bash
+python scripts/apply_migrations.py
 python scripts/seed_demo.py
 ```
 
-Now start **two** background services:
+Run the API server and RQ background worker in **two terminals**:
 
-#### Terminal A (API Server):
+**Terminal A — FastAPI Server:**
 ```bash
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
+API docs: `http://127.0.0.1:8000/docs`
 
-#### Terminal B (Background Ingestion & Git Worker):
+**Terminal B — RQ Background Worker:**
 ```bash
 python -m app.worker
 ```
 
 ---
 
-### Step 3: Frontend Setup
+### Step 3: Start the Frontend (`apps/web`)
 
-In a new terminal window, navigate to `apps/web`:
+In a third terminal:
 
 ```bash
 cd apps/web
 npm install
-
-# Start Vite Development Server
 npm run dev
 ```
 
-Open your browser and navigate to **`http://localhost:5173`**.
+Open **`http://localhost:5173`** in your browser.
 
 ---
 
-## 👤 Demo User Accounts
+## Testing
 
-| Role | Email | Password | Access Rights |
-| :--- | :--- | :--- | :--- |
-| **Admin** | `admin@company.com` | `admin123` | Full Access (Data Sources, Git Repos, Ingestion, Semantic Layer, Users, Chat, Dashboards) |
-| **Analyst** | `analyst@demo.com` | `analyst123` | Analytical Access (Ask AI Chat, Semantic Layer, Dashboards) |
+### Backend (`services/schema-ingestion`)
+```bash
+pytest
+```
 
----
-
-## 📖 Usage Walkthrough
-
-### 1. Connecting Data Sources & Code Repositories
-1. Log in as `admin@company.com` / `admin123`.
-2. Go to **Administration ➔ Data Sources**.
-   - **Connect Git Repo**: Click **Connect Repo**, paste a Git URL (e.g. `https://github.com/fastapi/fastapi.git`), and click **Ingest**. The pipeline clones the repo, builds AST nodes in Neo4j, and stores code chunk vectors in ChromaDB.
-   - **Connect Database**: Select PostgreSQL, MySQL, or Snowflake, enter credentials, and click **Connect & Ingest**.
-   - **Upload Excel**: Select **Excel (.xlsx)**, upload your file, review sheet previews, and ingest.
-
-### 2. Asking AI Questions (Ask AI)
-1. Navigate to **Ask AI** (`/chat`).
-2. Use the source picker at the top to select either a **Database** or a **Git Repository**:
-   - **When querying a Database**: Ask natural language questions like *"Show me top 5 users by total spend"*. Receive generated SQL, interactive charts (KPI, Bar, Line, Data Grid), and CSV export.
-   - **When querying a Git Repo**: Ask questions like *"How does request authentication and token verification work?"* or *"Explain the core AST models and call hierarchy"*. Receive detailed architecture explanations, expandable **Neo4j Graph Relationships**, **Retrieved Code Snippets**, and referenced file chips.
-3. Chat history is permanently saved in the sidebar and restored on navigation or page refresh.
-
-### 3. Dashboards & Insights
-- Save any query result or chart directly into custom dashboards in **Analytics ➔ Dashboards**.
+### Frontend (`apps/web`)
+```bash
+npm test
+npm run build
+npm run lint
+```
 
 ---
 
-## 🔐 Production Security & Best Practices
+## Repository Structure
 
-- **Read-Only Database Connections**: Always connect user databases with `SELECT`-only privileges (`GRANT SELECT ON ALL TABLES IN SCHEMA public TO <user>`).
-- **Read-Only Excel SQLite Storage**: Uploaded `.xlsx` files are materialized to disk and mounted with SQLite `?mode=ro`, preventing file tampering.
-- **Tenant Scope Enforcement**: Every query, graph relationship, and vector index is isolated by `tenant_id`.
-- **Encrypted Secrets**: Database passwords and credentials stored in PostgreSQL are encrypted using Fernet symmetric encryption.
+```text
+analytics-platform/
+├── apps/web/                         # React 19 + TypeScript + Vite + ECharts frontend
+│   └── src/
+│       ├── components/visualizations/ # ChartRenderer, InstantFilterTable
+│       ├── components/chat/          # SQL accordion, follow-ups, answer cards
+│       ├── components/graph/         # ERD & relationship graph UI
+│       ├── pages/business/           # ChatInterface, Dashboards, Domains, Data Sources
+│       └── services/api.ts           # Auth refresh & API client
+└── services/schema-ingestion/        # FastAPI backend & ingestion service
+    ├── app/
+    │   ├── api/                      # Auth, chat_sql, domains, dashboards, semantic, sources, code_repos
+    │   ├── chat_sql/                 # ChatService, PromptBuilder, LLMProvider, SQLValidator, AnswerSynthesizer
+    │   ├── code_intel/               # AST parser, Neo4j graph writer & GraphRAG query engine
+    │   ├── connectors/               # Read-only Postgres, MySQL, MSSQL, Redshift connectors & network guard
+    │   ├── context_layer/            # Context assembly & semantic resolution
+    │   ├── embeddings/               # SentenceTransformers & ChromaDB local/cloud stores
+    │   ├── engine/                   # ResultInspector, ChartRecommender, planner/compiler/executor
+    │   ├── ingestion/                # 5-stage schema introspection, profiling & relationship pipeline
+    │   ├── rag/                      # Hybrid RAG v2 (query_rewriter, sparse_store, hybrid RRF, FlashRank reranker)
+    │   ├── semantic/                 # Semantic models, glossary, synonyms & graph validation
+    │   └── services/                 # Docling document parser & domain term extractor
+    ├── migrations/                   # SQL schema migrations (001 through 020)
+    ├── scripts/                      # Seed scripts, migration helpers & evaluation suites
+    └── tests/                        # Unit & integration test suites
+```
+
+---
+
+## Production Security Best Practices
+
+- **Read-Only Source Credentials**: Grant only `SELECT` privileges to connected database accounts; registration enforces read-only checks.
+- **Keep `.env` Private**: Never commit `.env`, API keys, JWT secrets, or Fernet encryption keys; use `SECRET_BACKEND=vault` with HashiCorp Vault in production.
+- **Outbound Network Guards**: Keep `DATABASE_ALLOW_LOOPBACK=false` and set `DATABASE_ALLOWED_PRIVATE_CIDRS` strictly in production deployments.
+- **Least-Privilege RBAC**: Assign `VIEWER` or `ANALYST` roles and per-table/per-domain access lists rather than sharing `ADMIN` accounts.

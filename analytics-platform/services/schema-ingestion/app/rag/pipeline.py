@@ -78,9 +78,10 @@ def retrieve(
         dense_lists.append(_dense(item, scope, settings.rag_dense_k))
         if settings.rag_hybrid_enabled and db is not None:
             try:
-                sparse_lists.append(sparse_search(db, item, scope, settings.rag_dense_k))
+                with db.begin_nested():
+                    sparse_lists.append(sparse_search(db, item, scope, settings.rag_dense_k))
             except Exception as exc:
-                log.warning("rag_v2_sparse_failed", error=type(exc).__name__)
+                log.warning("rag_v2_sparse_failed", error=type(exc).__name__, detail=str(exc))
     fused = reciprocal_rank_fusion([*dense_lists, *sparse_lists], k=settings.rag_rrf_k)
     fused = [chunk for chunk in fused if _allow(chunk, scope)]
     return rerank(question, fused[: settings.rag_dense_k])
