@@ -162,6 +162,43 @@ class DashboardResultCache:
         self._memory_cache[key] = (time.time() + ttl, raw)
         return stored or True
 
+    def get_raw(self, key: str) -> dict[str, Any] | None:
+        if self._redis_client:
+            try:
+                raw = self._redis_client.get(key)
+                if raw:
+                    return json.loads(raw)
+            except Exception as e:
+                logger.debug("Redis raw cache read error: %s", e)
+
+        mem_entry = self._memory_cache.get(key)
+        if mem_entry:
+            expires_at, raw = mem_entry
+            if time.time() < expires_at:
+                try:
+                    return json.loads(raw)
+                except Exception:
+                    pass
+            else:
+                self._memory_cache.pop(key, None)
+        return None
+
+    def set_raw(self, key: str, payload: dict[str, Any], ttl: int | None = None) -> bool:
+        effective_ttl = ttl if ttl is not None else self.settings.dashboard_cache_ttl_seconds
+        try:
+            raw = json.dumps(payload, default=str)
+        except Exception:
+            return False
+
+        if self._redis_client:
+            try:
+                self._redis_client.setex(key, effective_ttl, raw)
+            except Exception as e:
+                logger.debug("Redis raw cache write error: %s", e)
+
+        self._memory_cache[key] = (time.time() + effective_ttl, raw)
+        return True
+
     def clear_for_source(self, source_id: uuid.UUID) -> None:
         """Clear cache entries when a source schema is re-ingested or updated."""
         s_id_str = str(source_id)

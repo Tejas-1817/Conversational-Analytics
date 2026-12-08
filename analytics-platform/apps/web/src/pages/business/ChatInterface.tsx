@@ -441,7 +441,7 @@ export const ChatInterface = () => {
       if (typeof window !== 'undefined' && window.history?.replaceState) {
         window.history.replaceState(null, '', window.location.pathname);
       }
-      try { localStorage.removeItem('active_conversation_id'); } catch {}
+      try { localStorage.removeItem('active_conversation_id'); } catch { }
       await handleNewChat();
       return;
     }
@@ -1141,225 +1141,225 @@ export const ChatInterface = () => {
 
 
 
-                        {/* 2. Primary Visualization */}
-                        {m.result_data && m.result_data.length > 0 && (
-                          <div style={{ marginTop: '0.5rem', width: '100%', maxWidth: '680px', margin: '0.5rem auto 0', boxSizing: 'border-box' }}>
-                            {m.data_truncated && (
-                              <div
-                                className="badge badge-warning"
-                                style={{
-                                  marginBottom: '1rem',
-                                  padding: '0.5rem 0.75rem',
-                                  borderRadius: '8px',
-                                  display: 'block',
-                                }}
-                              >
-                                Showing the first {m.row_count} rows. Download or refine the query for a complete result.
-                              </div>
-                            )}
+                  {/* 2. Primary Visualization */}
+                  {m.result_data && m.result_data.length > 0 && (
+                    <div style={{ marginTop: '0.5rem', width: '100%', maxWidth: '680px', margin: '0.5rem auto 0', boxSizing: 'border-box' }}>
+                      {m.data_truncated && (
+                        <div
+                          className="badge badge-warning"
+                          style={{
+                            marginBottom: '1rem',
+                            padding: '0.5rem 0.75rem',
+                            borderRadius: '8px',
+                            display: 'block',
+                          }}
+                        >
+                          Showing the first {m.row_count} rows. Download or refine the query for a complete result.
+                        </div>
+                      )}
 
-                            {(() => {
-                              const rows = m.result_data || m.rows || [];
-                              const cols = m.columns || (rows.length > 0 && typeof rows[0] === 'object' ? Object.keys(rows[0]) : []);
+                      {(() => {
+                        const rows = m.result_data || m.rows || [];
+                        const cols = m.columns || (rows.length > 0 && typeof rows[0] === 'object' ? Object.keys(rows[0]) : []);
 
-                              let resolvedType = m.visualization || m.chart_recommendation;
-                              if (typeof m.recommended_visualization === 'object' && m.recommended_visualization !== null) {
-                                resolvedType = m.recommended_visualization.visualization || m.recommended_visualization.chart_type || resolvedType;
-                              } else if (typeof m.recommended_visualization === 'string') {
-                                resolvedType = m.recommended_visualization;
+                        let resolvedType = m.visualization || m.chart_recommendation;
+                        if (typeof m.recommended_visualization === 'object' && m.recommended_visualization !== null) {
+                          resolvedType = m.recommended_visualization.visualization || m.recommended_visualization.chart_type || resolvedType;
+                        } else if (typeof m.recommended_visualization === 'string') {
+                          resolvedType = m.recommended_visualization;
+                        }
+
+                        // 1. Explicit prompt override: If user asked for a specific chart, prioritize it
+                        const qLower = (m.question || '').toLowerCase();
+                        if (rows.length > 0 && cols.length >= 2) {
+                          if (qLower.includes('bar chart') || qLower.includes('bar graph') || qLower.includes('horizontal bar')) {
+                            resolvedType = 'bar_chart';
+                          } else if (qLower.includes('line chart') || qLower.includes('line graph') || qLower.includes('trend') || qLower.includes('over time')) {
+                            resolvedType = 'line_chart';
+                          } else if (qLower.includes('pie chart') || qLower.includes('donut chart') || qLower.includes('share of') || qLower.includes('percentage distribution')) {
+                            resolvedType = 'pie_chart';
+                          } else if (qLower.includes('area chart')) {
+                            resolvedType = 'area_chart';
+                          }
+                        }
+
+                        // 2. Fallback heuristic: Clean comparative datasets (2 to 5 columns, <= 20 rows) render as Bar Chart instead of raw table
+                        if (!resolvedType || resolvedType === 'table') {
+                          if (rows.length === 1 && cols.length === 1) resolvedType = 'kpi_card';
+                          else if (rows.length === 1 && cols.length > 1) resolvedType = 'detail_card';
+                          else if (rows.length > 1 && rows.length <= 20 && cols.length >= 2 && cols.length <= 5) resolvedType = 'bar_chart';
+                          else resolvedType = resolvedType || 'table';
+                        }
+
+                        const cardTitle = m.title || (m.result_data && m.result_data.title) || (m.recommended_visualization && typeof m.recommended_visualization === 'object' ? m.recommended_visualization.title : undefined) || m.question;
+
+                        // Resolve column_types from API response or persisted result_data
+                        const columnTypes: Record<string, string> =
+                          m.column_types ||
+                          (m.result_data && typeof m.result_data === 'object' && !Array.isArray(m.result_data) ? m.result_data.column_types : undefined) ||
+                          (m.recommended_visualization && typeof m.recommended_visualization === 'object' ? m.recommended_visualization.profile?.column_types : undefined) ||
+                          {};
+
+                        const containerHeight = resolvedType === 'kpi_card' ? '180px' : (resolvedType === 'detail_card' ? '220px' : (resolvedType === 'multi_kpi' ? '160px' : '380px'));
+                        const isAutoHeight = resolvedType === 'kpi_card' || resolvedType === 'detail_card' || resolvedType === 'multi_kpi' || resolvedType === 'table';
+
+                        return (
+                          <div style={{ width: '100%', ...(isAutoHeight ? { height: 'auto', minHeight: containerHeight } : { height: containerHeight }) }}>
+                            <ChartRenderer
+                              data={rows}
+                              chartType={resolvedType}
+                              title={cardTitle}
+                              columns={cols}
+                              columnTypes={columnTypes}
+                              onSaveInsight={
+                                Boolean((m.sql || m.generated_sql) && m.result_data && m.result_data.length > 0 && !m.isCodeIntel)
+                                  ? () => handleSaveInsight(m)
+                                  : undefined
                               }
-
-                              // 1. Explicit prompt override: If user asked for a specific chart, prioritize it
-                              const qLower = (m.question || '').toLowerCase();
-                              if (rows.length > 0 && cols.length >= 2) {
-                                if (qLower.includes('bar chart') || qLower.includes('bar graph') || qLower.includes('horizontal bar')) {
-                                  resolvedType = 'bar_chart';
-                                } else if (qLower.includes('line chart') || qLower.includes('line graph') || qLower.includes('trend') || qLower.includes('over time')) {
-                                  resolvedType = 'line_chart';
-                                } else if (qLower.includes('pie chart') || qLower.includes('donut chart') || qLower.includes('share of') || qLower.includes('percentage distribution')) {
-                                  resolvedType = 'pie_chart';
-                                } else if (qLower.includes('area chart')) {
-                                  resolvedType = 'area_chart';
+                              isSaved={savedInsightMessageIds.has(m.id)}
+                              onDownloadCSV={() => handleDownloadCSV(m)}
+                              onPointClick={(pt) => {
+                                if (pt.category) {
+                                  setInput(`Break down ${pt.category} in more detail`);
                                 }
-                              }
-
-                              // 2. Fallback heuristic: Clean comparative datasets (2 to 5 columns, <= 20 rows) render as Bar Chart instead of raw table
-                              if (!resolvedType || resolvedType === 'table') {
-                                if (rows.length === 1 && cols.length === 1) resolvedType = 'kpi_card';
-                                else if (rows.length === 1 && cols.length > 1) resolvedType = 'detail_card';
-                                else if (rows.length > 1 && rows.length <= 20 && cols.length >= 2 && cols.length <= 5) resolvedType = 'bar_chart';
-                                else resolvedType = resolvedType || 'table';
-                              }
-
-                              const cardTitle = m.title || (m.result_data && m.result_data.title) || (m.recommended_visualization && typeof m.recommended_visualization === 'object' ? m.recommended_visualization.title : undefined) || m.question;
-
-                              // Resolve column_types from API response or persisted result_data
-                              const columnTypes: Record<string, string> =
-                                m.column_types ||
-                                (m.result_data && typeof m.result_data === 'object' && !Array.isArray(m.result_data) ? m.result_data.column_types : undefined) ||
-                                (m.recommended_visualization && typeof m.recommended_visualization === 'object' ? m.recommended_visualization.profile?.column_types : undefined) ||
-                                {};
-
-                              const containerHeight = resolvedType === 'kpi_card' ? '180px' : (resolvedType === 'detail_card' ? '220px' : (resolvedType === 'multi_kpi' ? '160px' : '380px'));
-                              const isAutoHeight = resolvedType === 'kpi_card' || resolvedType === 'detail_card' || resolvedType === 'multi_kpi' || resolvedType === 'table';
-
-                              return (
-                                <div style={{ width: '100%', ...(isAutoHeight ? { height: 'auto', minHeight: containerHeight } : { height: containerHeight }) }}>
-                                  <ChartRenderer
-                                    data={rows}
-                                    chartType={resolvedType}
-                                    title={cardTitle}
-                                    columns={cols}
-                                    columnTypes={columnTypes}
-                                    onSaveInsight={
-                                      Boolean((m.sql || m.generated_sql) && m.result_data && m.result_data.length > 0 && !m.isCodeIntel)
-                                        ? () => handleSaveInsight(m)
-                                        : undefined
-                                    }
-                                    isSaved={savedInsightMessageIds.has(m.id)}
-                                    onDownloadCSV={() => handleDownloadCSV(m)}
-                                    onPointClick={(pt) => {
-                                      if (pt.category) {
-                                        setInput(`Break down ${pt.category} in more detail`);
-                                      }
-                                    }}
-                                  />
-                                </div>
-                              );
-                            })()}
+                              }}
+                            />
                           </div>
-                        )}
+                        );
+                      })()}
+                    </div>
+                  )}
 
-                        {/* 3. Collapsible SQL Accordion */}
-                        {m.sql && (
-                          <SqlAccordion sql={m.sql} />
-                        )}
+                  {/* 3. Collapsible SQL Accordion */}
+                  {m.sql && (
+                    <SqlAccordion sql={m.sql} />
+                  )}
 
-                        {/* 4. Collapsible Raw Data Accordion — renders a proper HTML table, never ChartRenderer */}
-                        {m.result_data && m.result_data.length > 0 && (() => {
-                          const rawRows: any[] = m.result_data || [];
-                          const rawCols: string[] = m.columns || (rawRows.length > 0 ? Object.keys(rawRows[0]) : []);
-                          return (
-                            <details className="raw-data-accordion" style={{
-                              backgroundColor: 'var(--bg-card, #1a1a24)',
-                              border: '1px solid var(--border-color, #2b2b40)',
-                              borderRadius: '10px',
-                              padding: '0.6rem 1rem',
-                              fontSize: '0.85rem',
-                              width: '100%',
-                              maxWidth: '680px',
-                              margin: '0 auto',
-                              boxSizing: 'border-box',
-                            }}>
-                              <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.85rem', userSelect: 'none', outline: 'none' }}>
-                                View Raw Data Grid ({m.row_count || rawRows.length} rows)
-                              </summary>
-                              <div style={{ marginTop: '0.75rem', maxHeight: '320px', overflowY: 'auto', overflowX: 'auto' }}>
-                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
-                                  <thead>
-                                    <tr>
-                                      {rawCols.map(col => (
-                                        <th key={col} style={{
-                                          padding: '0.4rem 0.75rem',
-                                          textAlign: 'left',
-                                          borderBottom: '2px solid var(--border-color)',
-                                          color: 'var(--text-muted)',
-                                          fontWeight: 700,
-                                          textTransform: 'uppercase',
-                                          letterSpacing: '0.05em',
-                                          whiteSpace: 'nowrap'
-                                        }}>{col.replace(/_/g, ' ')}</th>
-                                      ))}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {rawRows.map((row, ri) => (
-                                      <tr key={ri} style={{ borderBottom: '1px solid var(--border-color)', background: ri % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.02)' }}>
-                                        {rawCols.map(col => (
-                                          <td key={col} style={{ padding: '0.4rem 0.75rem', color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums' }}>
-                                            {row[col] === null || row[col] === undefined ? <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>null</span> : String(row[col])}
-                                          </td>
-                                        ))}
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            </details>
-                          );
-                        })()}
+                  {/* 4. Collapsible Raw Data Accordion — renders a proper HTML table, never ChartRenderer */}
+                  {m.result_data && m.result_data.length > 0 && (() => {
+                    const rawRows: any[] = m.result_data || [];
+                    const rawCols: string[] = m.columns || (rawRows.length > 0 ? Object.keys(rawRows[0]) : []);
+                    return (
+                      <details className="raw-data-accordion" style={{
+                        backgroundColor: 'var(--bg-card, #1a1a24)',
+                        border: '1px solid var(--border-color, #2b2b40)',
+                        borderRadius: '10px',
+                        padding: '0.6rem 1rem',
+                        fontSize: '0.85rem',
+                        width: '100%',
+                        maxWidth: '680px',
+                        margin: '0 auto',
+                        boxSizing: 'border-box',
+                      }}>
+                        <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.85rem', userSelect: 'none', outline: 'none' }}>
+                          View Raw Data Grid ({m.row_count || rawRows.length} rows)
+                        </summary>
+                        <div style={{ marginTop: '0.75rem', maxHeight: '320px', overflowY: 'auto', overflowX: 'auto' }}>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                            <thead>
+                              <tr>
+                                {rawCols.map(col => (
+                                  <th key={col} style={{
+                                    padding: '0.4rem 0.75rem',
+                                    textAlign: 'left',
+                                    borderBottom: '2px solid var(--border-color)',
+                                    color: 'var(--text-muted)',
+                                    fontWeight: 700,
+                                    textTransform: 'uppercase',
+                                    letterSpacing: '0.05em',
+                                    whiteSpace: 'nowrap'
+                                  }}>{col.replace(/_/g, ' ')}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {rawRows.map((row, ri) => (
+                                <tr key={ri} style={{ borderBottom: '1px solid var(--border-color)', background: ri % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.02)' }}>
+                                  {rawCols.map(col => (
+                                    <td key={col} style={{ padding: '0.4rem 0.75rem', color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums' }}>
+                                      {row[col] === null || row[col] === undefined ? <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>null</span> : String(row[col])}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </details>
+                    );
+                  })()}
 
-                        {/* Code Intelligence: Referenced Files & Symbols */}
-                        {((m.referenced_files && m.referenced_files.length > 0) || (m.referenced_symbols && m.referenced_symbols.length > 0)) && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-                            {m.referenced_files?.map((fp: string) => (
-                              <span
-                                key={fp}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '0.35rem',
-                                  padding: '0.2rem 0.55rem',
-                                  background: 'rgba(236,72,153,0.08)',
-                                  border: '1px solid rgba(236,72,153,0.25)',
-                                  borderRadius: '6px',
-                                  fontSize: '0.75rem',
-                                  color: '#ec4899',
-                                  fontFamily: 'monospace',
-                                }}
-                                title={`Referenced File: ${fp}`}
-                              >
-                                <FileCode2 size={12} />
-                                {fp}
-                              </span>
-                            ))}
-                            {m.referenced_symbols?.map((sym: string) => (
-                              <span
-                                key={sym}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '0.35rem',
-                                  padding: '0.2rem 0.55rem',
-                                  background: 'rgba(99,102,241,0.08)',
-                                  border: '1px solid rgba(99,102,241,0.25)',
-                                  borderRadius: '6px',
-                                  fontSize: '0.75rem',
-                                  color: 'var(--primary)',
-                                  fontFamily: 'monospace',
-                                  cursor: 'pointer',
-                                }}
-                                onClick={() => setInput(`Explain how ${sym} is implemented and where it is called`)}
-                                title={`Click to ask about ${sym}`}
-                              >
-                                <Code size={12} />
-                                {sym}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                  {/* Code Intelligence: Referenced Files & Symbols */}
+                  {((m.referenced_files && m.referenced_files.length > 0) || (m.referenced_symbols && m.referenced_symbols.length > 0)) && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                      {m.referenced_files?.map((fp: string) => (
+                        <span
+                          key={fp}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.2rem 0.55rem',
+                            background: 'rgba(236,72,153,0.08)',
+                            border: '1px solid rgba(236,72,153,0.25)',
+                            borderRadius: '6px',
+                            fontSize: '0.75rem',
+                            color: '#ec4899',
+                            fontFamily: 'monospace',
+                          }}
+                          title={`Referenced File: ${fp}`}
+                        >
+                          <FileCode2 size={12} />
+                          {fp}
+                        </span>
+                      ))}
+                      {m.referenced_symbols?.map((sym: string) => (
+                        <span
+                          key={sym}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.2rem 0.55rem',
+                            background: 'rgba(99,102,241,0.08)',
+                            border: '1px solid rgba(99,102,241,0.25)',
+                            borderRadius: '6px',
+                            fontSize: '0.75rem',
+                            color: 'var(--primary)',
+                            fontFamily: 'monospace',
+                            cursor: 'pointer',
+                          }}
+                          onClick={() => setInput(`Explain how ${sym} is implemented and where it is called`)}
+                          title={`Click to ask about ${sym}`}
+                        >
+                          <Code size={12} />
+                          {sym}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
-                        {/* Code Intelligence: Neo4j Graph Architecture Facts */}
-                        {m.graph_facts && m.graph_facts.length > 0 && (
-                          <GraphFactsAccordion facts={m.graph_facts} />
-                        )}
+                  {/* Code Intelligence: Neo4j Graph Architecture Facts */}
+                  {m.graph_facts && m.graph_facts.length > 0 && (
+                    <GraphFactsAccordion facts={m.graph_facts} />
+                  )}
 
-                        {/* Code Intelligence: ChromaDB Retrieved Code Chunks */}
-                        {m.retrieved_chunks && m.retrieved_chunks.length > 0 && (
-                          <CodeSnippetAccordion chunks={m.retrieved_chunks} />
-                        )}
+                  {/* Code Intelligence: ChromaDB Retrieved Code Chunks */}
+                  {m.retrieved_chunks && m.retrieved_chunks.length > 0 && (
+                    <CodeSnippetAccordion chunks={m.retrieved_chunks} />
+                  )}
 
-                        {/* 5. Arrow Suggested Follow-Ups */}
-                        {m.follow_up_questions?.length > 0 && (
-                          <FollowUpSuggestions
-                            questions={m.follow_up_questions}
-                            onSelect={(q) => {
-                              setInput(q);
-                            }}
-                          />
-                        )}
-                      </div>
-                    )}
+                  {/* 5. Arrow Suggested Follow-Ups */}
+                  {m.follow_up_questions?.length > 0 && (
+                    <FollowUpSuggestions
+                      questions={m.follow_up_questions}
+                      onSelect={(q) => {
+                        setInput(q);
+                      }}
+                    />
+                  )}
+                </div>
+              )}
 
               {m.role === 'assistant' && !m.isError && !m.isStreaming && (m.content || m.answer || m.answer_markdown) && (
                 <div className="flex items-center gap-4 mt-4 text-muted text-sm flex-wrap">
@@ -1481,15 +1481,13 @@ export const ChatInterface = () => {
                 <h2 style={{ fontSize: '1.75rem', marginBottom: '0.5rem' }}>
                   {isCodeRepoSelected ? 'Ask Code Intelligence' : 'How can I help you today?'}
                 </h2>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-                  {isCodeRepoSelected
-                    ? 'Ask questions about repository architecture, call hierarchies, AST functions, and API logic.'
-                    : 'Ask a question about your business data in plain English to generate SQL & view live results.'}
-                </p>
+                {isCodeRepoSelected && (
+                  <>
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+                      Ask questions about repository architecture, call hierarchies, AST functions, and API logic.
+                    </p>
 
-                <div className="grid grid-cols-2 gap-3 mt-4" style={{ textAlign: 'left' }}>
-                  {isCodeRepoSelected ? (
-                    <>
+                    <div className="grid grid-cols-2 gap-3 mt-4" style={{ textAlign: 'left' }}>
                       <div className="card hover-bg-light" style={{ padding: '0.9rem 1rem', cursor: 'pointer', transition: 'all 0.2s', border: '1px solid var(--border-color)' }} onClick={() => setInput("How does request authentication and token verification work?")}>
                         <span className="text-sm">"How does request authentication and token verification work?"</span>
                       </div>
@@ -1502,18 +1500,9 @@ export const ChatInterface = () => {
                       <div className="card hover-bg-light" style={{ padding: '0.9rem 1rem', cursor: 'pointer', transition: 'all 0.2s', border: '1px solid var(--border-color)' }} onClick={() => setInput("Which functions execute background tasks or jobs?")}>
                         <span className="text-sm">"Which functions execute background tasks or jobs?"</span>
                       </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="card hover-bg-light" style={{ padding: '1rem', cursor: 'pointer', transition: 'all 0.2s' }} onClick={() => setInput("How many customers currently have an ACTIVE status?")}>
-                        <span className="text-sm">"How many customers currently have an ACTIVE status?"</span>
-                      </div>
-                      <div className="card hover-bg-light" style={{ padding: '1rem', cursor: 'pointer', transition: 'all 0.2s' }} onClick={() => setInput("Show me top 5 users by created_at date")}>
-                        <span className="text-sm">"Show me top 5 users by created_at date"</span>
-                      </div>
-                    </>
-                  )}
-                </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -1698,119 +1687,169 @@ export const ChatInterface = () => {
         )}
       </div>
 
-        <div style={{ background: 'var(--bg-main)', position: 'sticky', bottom: 0, zIndex: 20, paddingBottom: '1.5rem', paddingTop: '1rem', paddingLeft: '1rem', paddingRight: '1rem' }}>
-          <div style={{ margin: '0 auto', maxWidth: '800px', position: 'relative' }}>
-            {/* Floating Scroll to Bottom Arrow Button */}
-            {!isAtBottom && (
-              <div style={{ position: 'absolute', top: '-52px', left: '50%', transform: 'translateX(-50%)', zIndex: 30 }}>
-                <button
-                  type="button"
-                  onClick={() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })}
-                  aria-label="Scroll to latest response"
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '50%',
-                    backgroundColor: '#FFFFFF',
-                    border: '1.5px solid #E2E8F0',
-                    boxShadow: '0 4px 14px rgba(0, 0, 0, 0.12)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#2563EB',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = '#93C5FD';
-                    e.currentTarget.style.transform = 'translateY(-2px)';
-                    e.currentTarget.style.boxShadow = '0 6px 18px rgba(37, 99, 235, 0.2)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = '#E2E8F0';
-                    e.currentTarget.style.transform = 'translateY(0)';
-                    e.currentTarget.style.boxShadow = '0 4px 14px rgba(0, 0, 0, 0.12)';
-                  }}
-                  title="Scroll to latest response"
-                >
-                  <ArrowDown size={22} strokeWidth={2.4} style={{ color: '#2563EB' }} />
-                </button>
-              </div>
-            )}
+      <div style={{ background: 'var(--bg-main)', position: 'sticky', bottom: 0, zIndex: 20, paddingBottom: '1.5rem', paddingTop: '1rem', paddingLeft: '1rem', paddingRight: '1rem' }}>
+        <div style={{ margin: '0 auto', maxWidth: '800px', position: 'relative' }}>
+          {/* Floating Scroll to Bottom Arrow Button */}
+          {!isAtBottom && (
+            <div style={{ position: 'absolute', top: '-52px', left: '50%', transform: 'translateX(-50%)', zIndex: 30 }}>
+              <button
+                type="button"
+                onClick={() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                aria-label="Scroll to latest response"
+                style={{
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: '50%',
+                  backgroundColor: '#FFFFFF',
+                  border: '1.5px solid #E2E8F0',
+                  boxShadow: '0 4px 14px rgba(0, 0, 0, 0.12)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#2563EB',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = '#93C5FD';
+                  e.currentTarget.style.transform = 'translateY(-2px)';
+                  e.currentTarget.style.boxShadow = '0 6px 18px rgba(37, 99, 235, 0.2)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = '#E2E8F0';
+                  e.currentTarget.style.transform = 'translateY(0)';
+                  e.currentTarget.style.boxShadow = '0 4px 14px rgba(0, 0, 0, 0.12)';
+                }}
+                title="Scroll to latest response"
+              >
+                <ArrowDown size={22} strokeWidth={2.4} style={{ color: '#2563EB' }} />
+              </button>
+            </div>
+          )}
 
-            {/* Database & Domain Selection Bar */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem', paddingLeft: '0.25rem', flexWrap: 'wrap' }}>
-              {/* Connected Database / Git Repo Selector */}
-              {(() => {
-                const src = sources.find((s: any) => s.id === selectedSourceId);
-                const repo = codeRepos.find((r: any) => r.repo_id === selectedSourceId);
-                const isRepo = Boolean(repo);
-                const displayName = repo
-                  ? (repo.name || repo.url?.split('/').pop()?.replace('.git', '') || 'Git Repo')
-                  : (src ? src.name : (sources.length > 0 ? sources[0].name : (codeRepos.length > 0 ? (codeRepos[0].name || codeRepos[0].url?.split('/').pop()?.replace('.git', '')) : 'No Source')));
+          {/* Database & Domain Selection Bar */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.5rem', paddingLeft: '0.25rem', flexWrap: 'wrap' }}>
+            {/* Connected Database / Git Repo Selector */}
+            {(() => {
+              const src = sources.find((s: any) => s.id === selectedSourceId);
+              const repo = codeRepos.find((r: any) => r.repo_id === selectedSourceId);
+              const isRepo = Boolean(repo);
+              const displayName = repo
+                ? (repo.name || repo.url?.split('/').pop()?.replace('.git', '') || 'Git Repo')
+                : (src ? src.name : (sources.length > 0 ? sources[0].name : (codeRepos.length > 0 ? (codeRepos[0].name || codeRepos[0].url?.split('/').pop()?.replace('.git', '')) : 'No Source')));
 
-                return (
-                  <div style={{ position: 'relative' }}>
-                    <button
-                      type="button"
-                      onClick={() => { setShowSourcePicker(prev => !prev); setShowDomainPicker(false); }}
+              return (
+                <div style={{ position: 'relative' }}>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => { setShowSourcePicker(prev => !prev); setShowDomainPicker(false); }}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: '0.4rem',
+                      padding: '0.25rem 0.65rem',
+                      background: 'var(--bg-card)',
+                      border: isRepo ? '1px solid rgba(236, 72, 153, 0.4)' : '1px solid var(--border-color)',
+                      borderRadius: '99px',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      color: 'var(--text-main)',
+                      cursor: 'pointer',
+                      boxShadow: 'none',
+                      transition: 'all 0.15s ease',
+                    }}
+                    title="Switch connected database or git repository"
+                  >
+                    {isRepo ? (
+                      <FolderGit2 size={13} style={{ color: '#ec4899' }} />
+                    ) : (
+                      <Database size={13} style={{ color: 'var(--primary)' }} />
+                    )}
+                    <span>{isRepo ? `Repo: ${displayName}` : displayName}</span>
+                    <span style={{ fontSize: '0.7rem', opacity: 0.6 }}>▾</span>
+                  </button>
+
+                  {/* Source Picker Popover */}
+                  {showSourcePicker && (
+                    <div
                       style={{
-                        display: 'inline-flex', alignItems: 'center', gap: '0.4rem',
-                        padding: '0.25rem 0.65rem',
+                        position: 'absolute', bottom: 'calc(100% + 8px)', left: 0,
                         background: 'var(--bg-card)',
-                        border: isRepo ? '1px solid rgba(236, 72, 153, 0.4)' : '1px solid var(--border-color)',
-                        borderRadius: '99px',
-                        fontSize: '0.8rem',
-                        fontWeight: 600,
-                        color: 'var(--text-main)',
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        border: '1px solid var(--border-color)',
+                        borderRadius: '12px',
+                        boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
+                        padding: '0.5rem',
+                        minWidth: '280px',
+                        maxHeight: '380px',
+                        overflowY: 'auto',
+                        zIndex: 100,
                       }}
-                      title="Switch connected database or git repository"
                     >
-                      {isRepo ? (
-                        <FolderGit2 size={13} style={{ color: '#ec4899' }} />
-                      ) : (
-                        <Database size={13} style={{ color: 'var(--primary)' }} />
+                      {/* Section 1: SQL Databases */}
+                      <div style={{ padding: '0.4rem 0.6rem 0.3rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <Database size={12} style={{ color: 'var(--primary)' }} /> Connected Databases
+                      </div>
+                      {sources.map((s: any) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className="btn-ghost"
+                          onClick={async () => {
+                            setSelectedSourceId(s.id);
+                            localStorage.setItem('active_chat_source_id', s.id);
+                            setShowSourcePicker(false);
+                            if (convId) {
+                              setConversations(prev => prev.map(c => c.id === convId ? { ...c, source_id: s.id } : c));
+                              try {
+                                await fetchApi(`/engine/conversations/${convId}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ source_id: s.id }),
+                                });
+                                await loadConversationsList();
+                              } catch (e) {
+                                console.error('Failed to update conversation source', e);
+                              }
+                            }
+                          }}
+                          style={{
+                            display: 'flex', alignItems: 'center', gap: '0.5rem',
+                            width: '100%', padding: '0.5rem 0.75rem',
+                            background: selectedSourceId === s.id ? 'var(--bg-hover)' : undefined,
+                            border: 'none', borderRadius: '8px',
+                            cursor: 'pointer', fontSize: '0.85rem', fontWeight: selectedSourceId === s.id ? 600 : 500,
+                            color: 'var(--text-main)',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{s.database_name} ({s.type})</div>
+                          </div>
+                        </button>
+                      ))}
+                      {sources.length === 0 && (
+                        <div style={{ padding: '0.3rem 0.75rem 0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>No databases connected</div>
                       )}
-                      <span>{isRepo ? `Repo: ${displayName}` : displayName}</span>
-                      <span style={{ fontSize: '0.7rem', opacity: 0.6 }}>▾</span>
-                    </button>
 
-                    {/* Source Picker Popover */}
-                    {showSourcePicker && (
-                      <div
-                        style={{
-                          position: 'absolute', bottom: 'calc(100% + 8px)', left: 0,
-                          background: 'var(--bg-card)',
-                          border: '1px solid var(--border-color)',
-                          borderRadius: '12px',
-                          boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
-                          padding: '0.5rem',
-                          minWidth: '280px',
-                          maxHeight: '380px',
-                          overflowY: 'auto',
-                          zIndex: 100,
-                        }}
-                      >
-                        {/* Section 1: SQL Databases */}
-                        <div style={{ padding: '0.4rem 0.6rem 0.3rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                          <Database size={12} style={{ color: 'var(--primary)' }} /> Connected Databases
-                        </div>
-                        {sources.map((s: any) => (
+                      {/* Section 2: Git Repositories */}
+                      <div style={{ padding: '0.6rem 0.6rem 0.3rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', borderTop: '1px solid var(--border-color)', marginTop: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <FolderGit2 size={12} style={{ color: '#ec4899' }} /> Git Repositories
+                      </div>
+                      {codeRepos.map((r: any) => {
+                        const rName = r.name || r.url?.split('/').pop()?.replace('.git', '') || 'Repository';
+                        return (
                           <button
-                            key={s.id}
+                            key={r.repo_id}
                             type="button"
                             onClick={async () => {
-                              setSelectedSourceId(s.id);
-                              localStorage.setItem('active_chat_source_id', s.id);
+                              setSelectedSourceId(r.repo_id);
+                              localStorage.setItem('active_chat_source_id', r.repo_id);
                               setShowSourcePicker(false);
                               if (convId) {
-                                setConversations(prev => prev.map(c => c.id === convId ? { ...c, source_id: s.id } : c));
+                                setConversations(prev => prev.map(c => c.id === convId ? { ...c, source_id: r.repo_id } : c));
                                 try {
                                   await fetchApi(`/engine/conversations/${convId}`, {
                                     method: 'PATCH',
-                                    body: JSON.stringify({ source_id: s.id }),
+                                    body: JSON.stringify({ source_id: r.repo_id }),
                                   });
                                   await loadConversationsList();
                                 } catch (e) {
@@ -1821,195 +1860,180 @@ export const ChatInterface = () => {
                             style={{
                               display: 'flex', alignItems: 'center', gap: '0.5rem',
                               width: '100%', padding: '0.5rem 0.75rem',
-                              background: selectedSourceId === s.id ? 'rgba(99,102,241,0.1)' : 'transparent',
+                              background: selectedSourceId === r.repo_id ? 'rgba(236,72,153,0.1)' : 'transparent',
                               border: 'none', borderRadius: '8px',
                               cursor: 'pointer', fontSize: '0.85rem', fontWeight: 500,
-                              color: selectedSourceId === s.id ? 'var(--primary)' : 'var(--text-main)',
+                              color: selectedSourceId === r.repo_id ? '#ec4899' : 'var(--text-main)',
                               textAlign: 'left',
                             }}
                           >
-                            <Database size={14} style={{ color: selectedSourceId === s.id ? 'var(--primary)' : 'var(--text-muted)' }} />
+                            <FolderGit2 size={14} style={{ color: selectedSourceId === r.repo_id ? '#ec4899' : 'var(--text-muted)' }} />
                             <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
-                              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{s.database_name} ({s.type})</div>
+                              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rName}</div>
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.url}</div>
                             </div>
-                            {selectedSourceId === s.id && <span style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 700 }}>✓</span>}
                           </button>
-                        ))}
-                        {sources.length === 0 && (
-                          <div style={{ padding: '0.3rem 0.75rem 0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>No databases connected</div>
-                        )}
-
-                        {/* Section 2: Git Repositories */}
-                        <div style={{ padding: '0.6rem 0.6rem 0.3rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', borderTop: '1px solid var(--border-color)', marginTop: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                          <FolderGit2 size={12} style={{ color: '#ec4899' }} /> Git Repositories
-                        </div>
-                        {codeRepos.map((r: any) => {
-                          const rName = r.name || r.url?.split('/').pop()?.replace('.git', '') || 'Repository';
-                          return (
-                            <button
-                              key={r.repo_id}
-                              type="button"
-                              onClick={async () => {
-                                setSelectedSourceId(r.repo_id);
-                                localStorage.setItem('active_chat_source_id', r.repo_id);
-                                setShowSourcePicker(false);
-                                if (convId) {
-                                  setConversations(prev => prev.map(c => c.id === convId ? { ...c, source_id: r.repo_id } : c));
-                                  try {
-                                    await fetchApi(`/engine/conversations/${convId}`, {
-                                      method: 'PATCH',
-                                      body: JSON.stringify({ source_id: r.repo_id }),
-                                    });
-                                    await loadConversationsList();
-                                  } catch (e) {
-                                    console.error('Failed to update conversation source', e);
-                                  }
-                                }
-                              }}
-                              style={{
-                                display: 'flex', alignItems: 'center', gap: '0.5rem',
-                                width: '100%', padding: '0.5rem 0.75rem',
-                                background: selectedSourceId === r.repo_id ? 'rgba(236,72,153,0.1)' : 'transparent',
-                                border: 'none', borderRadius: '8px',
-                                cursor: 'pointer', fontSize: '0.85rem', fontWeight: 500,
-                                color: selectedSourceId === r.repo_id ? '#ec4899' : 'var(--text-main)',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <FolderGit2 size={14} style={{ color: selectedSourceId === r.repo_id ? '#ec4899' : 'var(--text-muted)' }} />
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rName}</div>
-                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.url}</div>
-                              </div>
-                              {selectedSourceId === r.repo_id && <span style={{ fontSize: '0.75rem', color: '#ec4899', fontWeight: 700 }}>✓</span>}
-                            </button>
-                          );
-                        })}
-                        {codeRepos.length === 0 && (
-                          <div style={{ padding: '0.3rem 0.75rem 0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>No git repositories connected</div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-              {/* Selected domain chip */}
-              {selectedDomainId && (() => {
-                const dom = domains.find((d: any) => d.id === selectedDomainId);
-                return dom ? (
-                  <span style={{
-                    display: 'inline-flex', alignItems: 'center', gap: '0.4rem',
-                    padding: '0.25rem 0.65rem',
-                    background: 'rgba(99,102,241,0.12)',
-                    border: '1px solid rgba(99,102,241,0.3)',
-                    borderRadius: '99px',
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: 'var(--primary)',
-                  }}>
-                    🎯 {dom.name}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setSelectedDomainId('');
-                        if (convId) {
-                          try {
-                            await fetchApi(`/engine/conversations/${convId}`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ domain_id: null }),
-                            });
-                          } catch (e) {
-                            console.error('Failed to update conversation domain', e);
-                          }
+                        );
+                      })}
+                      {codeRepos.length === 0 && (
+                        <div style={{ padding: '0.3rem 0.75rem 0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>No git repositories connected</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+            {/* Selected domain chip */}
+            {selectedDomainId && (() => {
+              const dom = domains.find((d: any) => d.id === selectedDomainId);
+              return dom ? (
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: '0.4rem',
+                  padding: '0.25rem 0.65rem',
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '99px',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--text-main)',
+                }}>
+                  🎯 {dom.name}
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={async () => {
+                      setSelectedDomainId('');
+                      if (convId) {
+                        try {
+                          await fetchApi(`/engine/conversations/${convId}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ domain_id: null }),
+                          });
+                        } catch (e) {
+                          console.error('Failed to update conversation domain', e);
                         }
-                      }}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, lineHeight: 1, color: 'var(--primary)', opacity: 0.7, marginLeft: '2px' }}
-                      title="Remove domain context"
-                    >
-                      <X size={12} />
-                    </button>
-                  </span>
-                ) : null;
-              })()}
+                      }
+                    }}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, lineHeight: 1, color: 'var(--text-muted)', marginLeft: '2px', boxShadow: 'none' }}
+                    title="Remove domain context"
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              ) : null;
+            })()}
 
-              {/* In this chat selection trigger */}
-              {chatAnswers.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowInChatPanel(prev => !prev)}
+            {/* In this chat selection trigger */}
+            {chatAnswers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowInChatPanel(prev => !prev)}
+                style={{
+                  marginLeft: 'auto',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  padding: '0.25rem 0.65rem',
+                  background: showInChatPanel ? 'rgba(99,102,241,0.15)' : 'var(--bg-card)',
+                  border: showInChatPanel ? '1px solid var(--primary)' : '1px solid var(--border-color)',
+                  borderRadius: '99px',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: showInChatPanel ? 'var(--primary)' : 'var(--text-main)',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+                title="Select answers from this chat to add to dashboard"
+              >
+                <Layers size={13} style={{ color: 'var(--primary)' }} />
+                <span>In this chat ({chatAnswers.length})</span>
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={sendMessage} className="chat-input-wrapper" style={{ position: 'relative' }}>
+            {/* Domain picker + button */}
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginLeft: '0.5rem', marginRight: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowDomainPicker(prev => !prev)}
+                title="Choose domain context"
+                style={{
+                  width: '30px', height: '30px', borderRadius: '50%', padding: 0,
+                  border: 'none',
+                  color: 'var(--text-main)',
+                  cursor: 'pointer',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  flexShrink: 0,
+                  transition: 'all 0.15s',
+                }}
+              >
+                <Plus size={20} />
+              </button>
+
+              {/* Domain Picker Popover */}
+              {showDomainPicker && (
+                <div
                   style={{
-                    marginLeft: 'auto',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    padding: '0.25rem 0.65rem',
-                    background: showInChatPanel ? 'rgba(99,102,241,0.15)' : 'var(--bg-card)',
-                    border: showInChatPanel ? '1px solid var(--primary)' : '1px solid var(--border-color)',
-                    borderRadius: '99px',
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: showInChatPanel ? 'var(--primary)' : 'var(--text-main)',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                  title="Select answers from this chat to add to dashboard"
-                >
-                  <Layers size={13} style={{ color: 'var(--primary)' }} />
-                  <span>In this chat ({chatAnswers.length})</span>
-                </button>
-              )}
-            </div>
-
-            <form onSubmit={sendMessage} className="chat-input-wrapper" style={{ position: 'relative' }}>
-              {/* Domain picker + button */}
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginLeft: '0.5rem', marginRight: '0.5rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowDomainPicker(prev => !prev)}
-                  title="Choose domain context"
-                  style={{
-                    width: '30px', height: '30px', borderRadius: '50%', padding: 0,
-                    background: selectedDomainId ? 'rgba(99,102,241,0.1)' : 'transparent',
-                    border: 'none',
-                    color: selectedDomainId ? 'var(--primary)' : 'var(--text-main)',
-                    cursor: 'pointer',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    flexShrink: 0,
-                    transition: 'all 0.15s',
+                    position: 'absolute', bottom: 'calc(100% + 15px)', left: '-20px',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '12px',
+                    // boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
+                    padding: '0.5rem',
+                    minWidth: '260px',
+                    zIndex: 100,
                   }}
                 >
-                  <Plus size={20} />
-                </button>
-
-                {/* Domain Picker Popover */}
-                {showDomainPicker && (
-                  <div
+                  <div style={{ padding: '0.4rem 0.6rem 0.5rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Domain Context
+                  </div>
+                  {/* Default / clear option */}
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={async () => {
+                      setSelectedDomainId('');
+                      setShowDomainPicker(false);
+                      if (convId) {
+                        try {
+                          await fetchApi(`/engine/conversations/${convId}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ domain_id: null }),
+                          });
+                        } catch (e) {
+                          console.error('Failed to update conversation domain', e);
+                        }
+                      }
+                    }}
                     style={{
-                      position: 'absolute', bottom: 'calc(100% + 15px)', left: '-20px',
-                      background: 'var(--bg-card)',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: '12px',
-                      // boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
-                      padding: '0.5rem',
-                      minWidth: '260px',
-                      zIndex: 100,
+                      display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: '0.5rem',
+                      width: '100%', padding: '0.5rem 0.75rem',
+                      background: !selectedDomainId ? 'var(--bg-hover)' : undefined,
+                      border: 'none', borderRadius: '8px',
+                      cursor: 'pointer', fontSize: '0.85rem', fontWeight: !selectedDomainId ? 600 : 500,
+                      color: 'var(--text-main)',
+                      textAlign: 'left',
                     }}
                   >
-                    <div style={{ padding: '0.4rem 0.6rem 0.5rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                      Domain Context
-                    </div>
-                    {/* Default / clear option */}
+                    All Database Tables
+                    {!selectedDomainId && <span style={{ marginLeft: 'auto', fontSize: '0.7rem', opacity: 0.7 }}>✓</span>}
+                  </button>
+                  {domains.length > 0 && <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.3rem 0.25rem' }} />}
+                  {domains.map((d: any) => (
                     <button
+                      key={d.id}
                       type="button"
+                      className="btn-ghost"
                       onClick={async () => {
-                        setSelectedDomainId('');
+                        setSelectedDomainId(d.id);
                         setShowDomainPicker(false);
                         if (convId) {
                           try {
                             await fetchApi(`/engine/conversations/${convId}`, {
                               method: 'PATCH',
-                              body: JSON.stringify({ domain_id: null }),
+                              body: JSON.stringify({ domain_id: d.id }),
                             });
                           } catch (e) {
                             console.error('Failed to update conversation domain', e);
@@ -2017,222 +2041,190 @@ export const ChatInterface = () => {
                         }
                       }}
                       style={{
-                        display: 'flex', alignItems: 'center', gap: '0.5rem',
+                        display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: '0.5rem',
                         width: '100%', padding: '0.5rem 0.75rem',
-                        background: !selectedDomainId ? 'rgba(99,102,241,0.1)' : 'transparent',
+                        background: selectedDomainId === d.id ? 'var(--bg-hover)' : undefined,
                         border: 'none', borderRadius: '8px',
-                        cursor: 'pointer', fontSize: '0.85rem', fontWeight: 500,
-                        color: !selectedDomainId ? 'var(--primary)' : 'var(--text-main)',
+                        cursor: 'pointer', fontSize: '0.85rem', fontWeight: selectedDomainId === d.id ? 600 : 500,
+                        color: 'var(--text-main)',
                         textAlign: 'left',
                       }}
                     >
-                      All Database Tables
-                      {!selectedDomainId && <span style={{ marginLeft: 'auto', fontSize: '0.7rem', opacity: 0.7 }}>✓</span>}
+                      {d.name}
+                      {d.source_name && <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: '0.25rem' }}>({d.source_name})</span>}
+                      {selectedDomainId === d.id && <span style={{ marginLeft: 'auto', fontSize: '0.7rem', opacity: 0.7 }}>✓</span>}
                     </button>
-                    {domains.length > 0 && <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.3rem 0.25rem' }} />}
-                    {domains.map((d: any) => (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={async () => {
-                          setSelectedDomainId(d.id);
-                          setShowDomainPicker(false);
-                          if (convId) {
-                            try {
-                              await fetchApi(`/engine/conversations/${convId}`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ domain_id: d.id }),
-                              });
-                            } catch (e) {
-                              console.error('Failed to update conversation domain', e);
-                            }
-                          }
-                        }}
-                        style={{
-                          display: 'flex', alignItems: 'center', gap: '0.5rem',
-                          width: '100%', padding: '0.5rem 0.75rem',
-                          background: selectedDomainId === d.id ? 'rgba(99,102,241,0.1)' : 'transparent',
-                          border: 'none', borderRadius: '8px',
-                          cursor: 'pointer', fontSize: '0.85rem', fontWeight: 500,
-                          color: selectedDomainId === d.id ? 'var(--primary)' : 'var(--text-main)',
-                          textAlign: 'left',
-                        }}
-                      >
-                        {d.name}
-                        {d.source_name && <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: '0.25rem' }}>({d.source_name})</span>}
-                        {selectedDomainId === d.id && <span style={{ marginLeft: 'auto', fontSize: '0.7rem', opacity: 0.7 }}>✓</span>}
-                      </button>
-                    ))}
-                    {domains.length === 0 && (
-                      <div style={{ padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>No domains created yet.</div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <textarea
-                ref={textareaRef}
-                style={{
-                  flex: 1,
-                  padding: '0.65rem 0',
-                  fontSize: '0.95rem',
-                  resize: 'none',
-                  minHeight: '40px',
-                  maxHeight: '120px',
-                  overflowY: 'auto',
-                  lineHeight: '1.4',
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'inherit',
-                  outline: 'none',
-                  boxShadow: 'none',
-                  fontFamily: 'inherit',
-                }}
-                rows={1}
-                placeholder={isCodeRepoSelected ? "Ask about architecture, functions, call hierarchies, endpoints..." : "Ask about your data..."}
-                value={input}
-                onChange={e => setInput(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    if (!loading && input.trim()) {
-                      sendMessage(e as any);
-                    }
-                  }
-                }}
-                disabled={loading}
-                autoFocus
-                onFocus={() => setShowDomainPicker(false)}
-              />
-              {loading ? (
-                <button
-                  type="button"
-                  onClick={handleStop}
-                  aria-label="Stop generating"
-                  title="Stop generating"
-                  style={{
-                    borderRadius: '50%',
-                    width: '32px',
-                    height: '32px',
-                    padding: 0,
-                    background: 'var(--bg-hover)',
-                    color: 'var(--text-main)',
-                    border: '1px solid var(--border-color)',
-                    marginRight: '0.5rem',
-                    transition: 'all 0.2s',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <Square size={13} fill="currentColor" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={!input.trim()}
-                  style={{
-                    borderRadius: '50%',
-                    width: '32px',
-                    height: '32px',
-                    padding: 0,
-                    background: input.trim() ? 'var(--primary)' : 'var(--bg-hover)',
-                    color: input.trim() ? 'white' : 'var(--text-muted)',
-                    marginRight: '0.5rem',
-                    transition: 'all 0.2s',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: input.trim() ? 'pointer' : 'default',
-                  }}
-                >
-                  <Send size={15} style={{ transform: 'translateX(-1px)' }} />
-                </button>
+                  ))}
+                  {domains.length === 0 && (
+                    <div style={{ padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>No domains created yet.</div>
+                  )}
+                </div>
               )}
-            </form>
-          </div>
-        </div>
+            </div>
 
-        {/* Save Insight Success Toast */}
-        {saveToast?.visible && (
-          <div
-            role="status"
-            aria-live="polite"
+            <textarea
+              ref={textareaRef}
+              style={{
+                flex: 1,
+                padding: '0.65rem 0',
+                fontSize: '0.95rem',
+                resize: 'none',
+                minHeight: '40px',
+                maxHeight: '120px',
+                overflowY: 'auto',
+                lineHeight: '1.4',
+                background: 'transparent',
+                border: 'none',
+                color: 'inherit',
+                outline: 'none',
+                boxShadow: 'none',
+                fontFamily: 'inherit',
+              }}
+              rows={1}
+              placeholder={isCodeRepoSelected ? "Ask about architecture, functions, call hierarchies, endpoints..." : "Ask about your data..."}
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!loading && input.trim()) {
+                    sendMessage(e as any);
+                  }
+                }
+              }}
+              disabled={loading}
+              autoFocus
+              onFocus={() => setShowDomainPicker(false)}
+            />
+            {loading ? (
+              <button
+                type="button"
+                onClick={handleStop}
+                aria-label="Stop generating"
+                title="Stop generating"
+                style={{
+                  borderRadius: '50%',
+                  width: '32px',
+                  height: '32px',
+                  padding: 0,
+                  background: 'var(--bg-hover)',
+                  color: 'var(--text-main)',
+                  border: '1px solid var(--border-color)',
+                  marginRight: '0.5rem',
+                  transition: 'all 0.2s',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <Square size={13} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                style={{
+                  borderRadius: '50%',
+                  width: '32px',
+                  height: '32px',
+                  padding: 0,
+                  background: input.trim() ? 'var(--primary)' : 'var(--bg-hover)',
+                  color: input.trim() ? 'white' : 'var(--text-muted)',
+                  marginRight: '0.5rem',
+                  transition: 'all 0.2s',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: input.trim() ? 'pointer' : 'default',
+                }}
+              >
+                <Send size={15} style={{ transform: 'translateX(-1px)' }} />
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+
+      {/* Save Insight Success Toast */}
+      {saveToast?.visible && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: '5.5rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-color)',
+            boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.2), 0 4px 6px -2px rgba(0, 0, 0, 0.1)',
+            borderRadius: 'var(--radius)',
+            padding: '0.75rem 1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '1rem',
+            zIndex: 1000,
+            maxWidth: '90vw',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem' }}>
+            <CheckCircle2 size={18} style={{ color: '#10b981', flexShrink: 0 }} />
+            <span>
+              Saved <strong>"{saveToast.insightName}"</strong> to <strong>"{saveToast.dashboardName}"</strong>
+            </span>
+          </div>
+          <Link
+            to={`/dashboards?id=${saveToast.dashboardId}`}
             style={{
-              position: 'fixed',
-              bottom: '5.5rem',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-color)',
-              boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.2), 0 4px 6px -2px rgba(0, 0, 0, 0.1)',
-              borderRadius: 'var(--radius)',
-              padding: '0.75rem 1.25rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '1rem',
-              zIndex: 1000,
-              maxWidth: '90vw',
+              fontSize: '0.825rem',
+              fontWeight: 600,
+              color: 'var(--primary)',
+              textDecoration: 'none',
+              padding: '0.25rem 0.6rem',
+              background: 'rgba(99, 102, 241, 0.1)',
+              borderRadius: 'var(--radius-sm)',
+              whiteSpace: 'nowrap',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem' }}>
-              <CheckCircle2 size={18} style={{ color: '#10b981', flexShrink: 0 }} />
-              <span>
-                Saved <strong>"{saveToast.insightName}"</strong> to <strong>"{saveToast.dashboardName}"</strong>
-              </span>
-            </div>
-            <Link
-              to={`/dashboards?id=${saveToast.dashboardId}`}
-              style={{
-                fontSize: '0.825rem',
-                fontWeight: 600,
-                color: 'var(--primary)',
-                textDecoration: 'none',
-                padding: '0.25rem 0.6rem',
-                background: 'rgba(99, 102, 241, 0.1)',
-                borderRadius: 'var(--radius-sm)',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              Open Dashboard →
-            </Link>
-            <button
-              onClick={() => setSaveToast(null)}
-              className="btn-ghost"
-              style={{ padding: '0.2rem', color: 'var(--text-muted)' }}
-              aria-label="Dismiss notification"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        )}
+            Open Dashboard →
+          </Link>
+          <button
+            onClick={() => setSaveToast(null)}
+            className="btn-ghost"
+            style={{ padding: '0.2rem', color: 'var(--text-muted)' }}
+            aria-label="Dismiss notification"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
-        {/* Save Insight Modal (Single) */}
-        {saveInsightModalMsg && (
-          <SaveInsightModal
-            isOpen={Boolean(saveInsightModalMsg)}
-            onClose={() => setSaveInsightModalMsg(null)}
-            message={saveInsightModalMsg}
-            sourceId={selectedSourceId}
-            domainId={selectedDomainId}
-            conversationId={convId || undefined}
-            onSaved={handleInsightSaved}
-          />
-        )}
+      {/* Save Insight Modal (Single) */}
+      {saveInsightModalMsg && (
+        <SaveInsightModal
+          isOpen={Boolean(saveInsightModalMsg)}
+          onClose={() => setSaveInsightModalMsg(null)}
+          message={saveInsightModalMsg}
+          sourceId={selectedSourceId}
+          domainId={selectedDomainId}
+          conversationId={convId || undefined}
+          onSaved={handleInsightSaved}
+        />
+      )}
 
-        {/* Save Insight Modal (Bulk Selection) */}
-        {bulkSaveMessages && (
-          <SaveInsightModal
-            isOpen={Boolean(bulkSaveMessages)}
-            onClose={() => setBulkSaveMessages(null)}
-            messages={bulkSaveMessages}
-            sourceId={selectedSourceId}
-            domainId={selectedDomainId}
-            conversationId={convId || undefined}
-            onSaved={handleBulkSaved}
-          />
-        )}
-      </div>
+      {/* Save Insight Modal (Bulk Selection) */}
+      {bulkSaveMessages && (
+        <SaveInsightModal
+          isOpen={Boolean(bulkSaveMessages)}
+          onClose={() => setBulkSaveMessages(null)}
+          messages={bulkSaveMessages}
+          sourceId={selectedSourceId}
+          domainId={selectedDomainId}
+          conversationId={convId || undefined}
+          onSaved={handleBulkSaved}
+        />
+      )}
+    </div>
   );
 };

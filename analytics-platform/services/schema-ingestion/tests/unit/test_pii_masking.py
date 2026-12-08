@@ -30,7 +30,20 @@ def test_non_sensitive_values_pass_through():
 def test_sensitive_column_detection():
     assert column_is_sensitive("user_email_address")
     assert column_is_sensitive("date_of_birth")
+    assert column_is_sensitive("pan")
+    assert column_is_sensitive("pan_number")
+    assert column_is_sensitive("customerPan")
+    assert column_is_sensitive("tax_id")
     assert not column_is_sensitive("order_status")
+    assert not column_is_sensitive("expansion_signals_count")
+    assert not column_is_sensitive("company_name")
+
+
+def test_sensitive_column_override():
+    assert column_is_sensitive("company_name", override=True)
+    assert not column_is_sensitive("email", override=False)
+    assert mask_samples("company_name", ["Acme"], override=True) == ["<masked: sensitive column>"]
+    assert mask_samples("email", ["a@b.com"], override=False) == ["***@***"]
 
 
 def test_samples_are_truncated():

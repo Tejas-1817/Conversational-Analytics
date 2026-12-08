@@ -15,10 +15,22 @@ _SENSITIVE_COLUMN_HINTS = (
     "password", "secret", "token", "address", "dob", "birth",
 )
 
+_CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
+_SENSITIVE_HINT_PATTERNS = tuple(
+    re.compile(rf"(?<![a-z0-9]){re.escape(hint)}(?![a-z0-9])")
+    for hint in _SENSITIVE_COLUMN_HINTS
+)
 
-def column_is_sensitive(column_name: str) -> bool:
-    lowered = column_name.lower()
-    return any(hint in lowered for hint in _SENSITIVE_COLUMN_HINTS)
+
+def column_is_sensitive(column_name: str, *, override: bool | None = None) -> bool:
+    """Return True if column_name matches a sensitive hint as a whole word/token.
+
+    An explicit per-column boolean override takes precedence when provided.
+    """
+    if override is not None:
+        return bool(override)
+    normalized = _CAMEL_BOUNDARY.sub(r"\1_\2", column_name).lower()
+    return any(pattern.search(normalized) for pattern in _SENSITIVE_HINT_PATTERNS)
 
 
 def mask_value(value: str) -> str:
@@ -29,8 +41,8 @@ def mask_value(value: str) -> str:
     return masked
 
 
-def mask_samples(column_name: str, values: list) -> list[str]:
+def mask_samples(column_name: str, values: list, *, override: bool | None = None) -> list[str]:
     """Sensitive-named columns store no raw samples at all; others get regex masking."""
-    if column_is_sensitive(column_name):
+    if column_is_sensitive(column_name, override=override):
         return ["<masked: sensitive column>"]
     return [mask_value(str(v))[:200] for v in values]

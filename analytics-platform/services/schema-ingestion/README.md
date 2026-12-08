@@ -105,3 +105,19 @@ app/worker.py                 RQ background worker process (`python -m app.worke
 4. **PII Masking**: Sample values are PII-masked before persistence and before being sent to LLM prompts.
 5. **Incremental Copy-on-Write Versioning**: Re-running ingestion on existing sources only updates changed tables and preserves human edits via versioning.
 6. **Audit Trail**: All administrative and review actions land in `audit_log`.
+
+---
+
+## 📊 Dashboard AI Overview Summary
+
+Dashboards are strictly creator-only (`404` for all non-creators) and support an on-demand **Summarize** workflow (`POST /dashboards/{dash_id}/summary/generate` + `PATCH /dashboards/{dash_id}`):
+
+- **PII & Permissions**: Reuses `execute_insight_for_user` (table RBAC, 10,000-row cap, `mask_result_rows`). Masked columns and locked widgets are excluded from prompts.
+- **Deterministic Facts & Grounding**: Computes stats in Python (`app/services/dashboard_summary.py`), wraps untrusted text in `<<<UNTRUSTED_DASHBOARD_FACTS>>>`, verifies numbers/dates/`[W#]` citations (1 automatic retry, then warning), and falls back to a deterministic summary if the LLM is unavailable.
+- **Configuration (`app/config.py` / `.env`)**:
+  - `DASHBOARD_SUMMARY_MAX_WIDGETS` (default `12`)
+  - `DASHBOARD_SUMMARY_MAX_FACTS_CHARS` (default `12000`)
+  - `DASHBOARD_SUMMARY_RATE_LIMIT` (default `10/hour` per user)
+  - `DASHBOARD_SUMMARY_CACHE_TTL_SECONDS` (default `300`)
+  - `DASHBOARD_SUMMARY_TIMEOUT_SECONDS` (default `45`)
+  - **Tenant switch**: `tenant_policies.allow_dashboard_ai_summary` (`true` by default; returns `403` when `false`).

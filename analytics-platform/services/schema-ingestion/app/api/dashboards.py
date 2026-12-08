@@ -1,9 +1,11 @@
 import re
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import select, or_, and_, desc
 from sqlalchemy.orm import Session, selectinload
@@ -20,13 +22,19 @@ from app.models import (
     DashboardTab,
     DashboardWidget,
     SavedInsight,
+    TenantPolicy,
     User,
     DataSource,
     TableMeta,
 )
 from app.chat_sql.sql_executor import SQLExecutor
+from app.config import get_settings
 from app.engine.dashboard_cache import DashboardResultCache
 from app.ingestion.pii import column_is_sensitive, mask_value
+from app.services.dashboard_summary import (
+    build_dashboard_facts,
+    generate_grounded_summary,
+)
 
 import sqlglot
 from sqlglot import exp
@@ -200,6 +208,10 @@ class DashboardUpdate(BaseModel):
     description: str | None = None
     visibility: str | None = None
     overview_summary: str | None = None
+    overview_source: Literal["manual", "ai", "ai_edited"] | None = None
+    overview_generated_at: datetime | None = None
+    overview_inputs_hash: str | None = None
+    overview_model: str | None = None
 
 
 class DashboardOut(BaseModel):
@@ -208,14 +220,48 @@ class DashboardOut(BaseModel):
     user_id: uuid.UUID
     name: str
     description: str | None = None
-    visibility: str = "published"
+    visibility: str = "private"
     overview_summary: str | None = None
+    overview_source: str = "manual"
+    overview_generated_at: datetime | None = None
+    overview_inputs_hash: str | None = None
+    overview_model: str | None = None
     created_at: datetime
     updated_at: datetime
     tabs: list[TabOut] = []
     widgets: list[WidgetOut] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SummaryGenerateRequest(BaseModel):
+    force: bool = False
+
+
+class SummaryCitationOut(BaseModel):
+    ref: str
+    widget_id: str
+    title: str
+    tab: str
+
+
+class SummarySkippedOut(BaseModel):
+    widget_id: str
+    title: str
+    tab: str
+    reason: str
+
+
+class SummaryGenerateOut(BaseModel):
+    summary_markdown: str
+    citations: list[SummaryCitationOut] = []
+    skipped: list[SummarySkippedOut] = []
+    data_as_of: str | None = None
+    model: str
+    generated_at: datetime
+    inputs_hash: str
+    warnings: list[str] = []
+    fallback: bool = False
 
 
 class InsightRunResult(BaseModel):
@@ -367,55 +413,29 @@ def mask_result_rows(rows: list[dict], columns: list[str]) -> list[dict]:
 
 
 def get_dashboard_or_404(dash_id: uuid.UUID, db: Session, user: User, require_write: bool = False) -> Dashboard:
-    """Load dashboard with tenant isolation and authorization checks."""
+    """Load dashboard with strict creator-only isolation (404 for all other users, including admins)."""
     dash = db.scalar(
         select(Dashboard)
         .options(
             selectinload(Dashboard.tabs),
             selectinload(Dashboard.widgets).selectinload(DashboardWidget.insight),
         )
-        .where(Dashboard.id == dash_id, Dashboard.tenant_id == user.tenant_id)
+        .where(
+            Dashboard.id == dash_id,
+            Dashboard.tenant_id == user.tenant_id,
+            Dashboard.user_id == user.id,
+        )
     )
-    if not dash:
+    if not dash or dash.tenant_id != user.tenant_id or dash.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found")
-
-    if require_write:
-        if dash.user_id != user.id and user.role != "ADMIN":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the dashboard owner or an administrator can modify this dashboard.",
-            )
-    else:
-        # Read check: private dashboards are only visible to their owner and admin
-        if dash.visibility == "private" and dash.user_id != user.id and user.role != "ADMIN":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found")
 
     return dash
 
 
 def verify_insight_read_access(insight: SavedInsight, db: Session, user: User) -> None:
-    """Check if current user can view an insight."""
-    if insight.tenant_id != user.tenant_id:
+    """Check if current user created this insight; return 404 for everyone else."""
+    if insight.tenant_id != user.tenant_id or insight.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
-
-    if insight.user_id == user.id or user.role == "ADMIN":
-        return
-
-    # Non-owner can read if insight is placed on a published dashboard or a dashboard user owns
-    attached = db.scalar(
-        select(DashboardWidget.id)
-        .join(Dashboard, DashboardWidget.dashboard_id == Dashboard.id)
-        .where(
-            DashboardWidget.insight_id == insight.id,
-            Dashboard.tenant_id == user.tenant_id,
-            or_(Dashboard.visibility == "published", Dashboard.user_id == user.id),
-        )
-    )
-    if not attached:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Insight not found or access denied.",
-        )
 
 
 # --- Dashboard Endpoints ---
@@ -425,25 +445,19 @@ def list_dashboards(
     db: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """List dashboards visible to the current user (own dashboards + published dashboards in tenant)."""
+    """List dashboards created by the current user."""
     query = (
         select(Dashboard)
         .options(
             selectinload(Dashboard.tabs),
             selectinload(Dashboard.widgets).selectinload(DashboardWidget.insight),
         )
-        .where(Dashboard.tenant_id == user.tenant_id)
-    )
-
-    if user.role != "ADMIN":
-        query = query.where(
-            or_(
-                Dashboard.user_id == user.id,
-                Dashboard.visibility == "published",
-            )
+        .where(
+            Dashboard.tenant_id == user.tenant_id,
+            Dashboard.user_id == user.id,
         )
-
-    query = query.order_by(desc(Dashboard.updated_at))
+        .order_by(desc(Dashboard.updated_at))
+    )
     return db.scalars(query).all()
 
 
@@ -462,10 +476,10 @@ def create_dashboard(
         )
 
     visibility = (dash.visibility or "private").lower()
-    if visibility not in ("private", "published"):
+    if visibility != "private":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Visibility must be 'private' or 'published'.",
+            detail="Only 'private' visibility is supported; dashboards cannot be published.",
         )
 
     # Check for duplicate dashboard name for this user in tenant
@@ -536,23 +550,11 @@ def list_insights(
     db: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """List reusable insights in tenant accessible to current user."""
-    query = select(SavedInsight).where(SavedInsight.tenant_id == user.tenant_id)
-
-    if user.role != "ADMIN":
-        # Owner + insights on published dashboards
-        published_insight_ids = select(DashboardWidget.insight_id).join(
-            Dashboard, DashboardWidget.dashboard_id == Dashboard.id
-        ).where(
-            Dashboard.tenant_id == user.tenant_id,
-            Dashboard.visibility == "published",
-        )
-        query = query.where(
-            or_(
-                SavedInsight.user_id == user.id,
-                SavedInsight.id.in_(published_insight_ids),
-            )
-        )
+    """List reusable insights created by the current user."""
+    query = select(SavedInsight).where(
+        SavedInsight.tenant_id == user.tenant_id,
+        SavedInsight.user_id == user.id,
+    )
 
     if source_id:
         query = query.where(SavedInsight.source_id == source_id)
@@ -670,18 +672,16 @@ def update_insight(
     db: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Rename or edit an insight. Owner or Admin only."""
+    """Rename or edit an insight. Creator only."""
     insight = db.scalar(
-        select(SavedInsight).where(SavedInsight.id == insight_id, SavedInsight.tenant_id == user.tenant_id)
+        select(SavedInsight).where(
+            SavedInsight.id == insight_id,
+            SavedInsight.tenant_id == user.tenant_id,
+            SavedInsight.user_id == user.id,
+        )
     )
     if not insight:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
-
-    if insight.user_id != user.id and user.role != "ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the insight owner or an administrator can edit this insight.",
-        )
 
     if insight_update.name is not None:
         new_name = insight_update.name.strip()
@@ -739,20 +739,18 @@ def delete_insight(
     user: User = Depends(get_current_user),
 ):
     """
-    Delete an insight. Owner or Admin only.
+    Delete an insight. Creator only.
     Blocked if the insight is actively in use on any dashboard.
     """
     insight = db.scalar(
-        select(SavedInsight).where(SavedInsight.id == insight_id, SavedInsight.tenant_id == user.tenant_id)
+        select(SavedInsight).where(
+            SavedInsight.id == insight_id,
+            SavedInsight.tenant_id == user.tenant_id,
+            SavedInsight.user_id == user.id,
+        )
     )
     if not insight:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
-
-    if insight.user_id != user.id and user.role != "ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the insight owner or an administrator can delete this insight.",
-        )
 
     # Check if used on any dashboard
     used_dashboards = db.scalars(
@@ -791,34 +789,17 @@ def delete_insight(
 
 # --- Insight Run Endpoint (Live Data & Permissions) ---
 
-@router.post("/insights/{insight_id}/run", response_model=InsightRunResult)
-@router.get("/insights/{insight_id}/run", response_model=InsightRunResult)
-def run_insight(
-    insight_id: uuid.UUID,
-    force_refresh: bool = Query(False),
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
-):
+def execute_insight_for_user(
+    insight: SavedInsight,
+    db: Session,
+    user: User,
+    *,
+    force_refresh: bool = False,
+) -> InsightRunResult:
     """
-    Run an insight's SQL query dynamically with the current viewer's permissions.
-    Enforces:
-    1. Tenant isolation & dashboard viewer access.
-    2. Data source access (verify_user_has_source_access).
-    3. Permission-fingerprinted caching (bypassed on force_refresh=True).
-    4. Table-level access (get_user_permitted_table_ids).
-    5. SQL validation (read-only SELECT/WITH via sqlglot).
-    6. 10,000-row execution limit with truncation detection.
-    7. PII masking on returned data rows.
-    Returns status='locked' with locked=True if the viewer lacks source or table permissions.
+    Execute an insight's SQL query with viewer permissions, cache, row cap, and PII masking.
+    Shared by run_insight and the dashboard AI summary facts builder.
     """
-    insight = db.scalar(
-        select(SavedInsight).where(SavedInsight.id == insight_id, SavedInsight.tenant_id == user.tenant_id)
-    )
-    if not insight:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
-
-    verify_insight_read_access(insight, db, user)
-
     if not insight.source_id:
         return InsightRunResult(
             status="error",
@@ -963,6 +944,28 @@ def run_insight(
     )
 
 
+@router.post("/insights/{insight_id}/run", response_model=InsightRunResult)
+@router.get("/insights/{insight_id}/run", response_model=InsightRunResult)
+def run_insight(
+    insight_id: uuid.UUID,
+    force_refresh: bool = Query(False),
+    db: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """
+    Run an insight's SQL query dynamically with the current viewer's permissions.
+    Returns status='locked' with locked=True if the viewer lacks source or table permissions.
+    """
+    insight = db.scalar(
+        select(SavedInsight).where(SavedInsight.id == insight_id, SavedInsight.tenant_id == user.tenant_id)
+    )
+    if not insight:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insight not found")
+
+    verify_insight_read_access(insight, db, user)
+    return execute_insight_for_user(insight, db, user, force_refresh=force_refresh)
+
+
 @router.post("/bulk-save", response_model=BulkSaveResult, status_code=status.HTTP_201_CREATED)
 def bulk_save_insights_to_dashboard(
     bulk_in: BulkSaveRequest,
@@ -1016,7 +1019,7 @@ def bulk_save_insights_to_dashboard(
             user_id=user.id,
             name=new_name,
             description=bulk_in.new_dashboard_description.strip() if bulk_in.new_dashboard_description else None,
-            visibility="published",
+            visibility="private",
             created_at=now,
             updated_at=now,
         )
@@ -1216,10 +1219,10 @@ def update_dashboard_metadata(
 
     if dash_update.visibility is not None:
         new_vis = dash_update.visibility.lower()
-        if new_vis not in ("private", "published"):
+        if new_vis != "private":
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Visibility must be 'private' or 'published'.",
+                detail="Only 'private' visibility is supported; dashboards cannot be published.",
             )
         dash.visibility = new_vis
 
@@ -1233,10 +1236,29 @@ def update_dashboard_metadata(
                 )
             validate_safe_markdown_text(raw_overview)
         dash.overview_summary = raw_overview
+        if not raw_overview:
+            dash.overview_source = "manual"
+            dash.overview_generated_at = None
+            dash.overview_inputs_hash = None
+            dash.overview_model = None
+
+    if dash_update.overview_source is not None and dash.overview_summary:
+        dash.overview_source = dash_update.overview_source
+    if dash_update.overview_generated_at is not None and dash.overview_summary:
+        dash.overview_generated_at = dash_update.overview_generated_at
+    if dash_update.overview_inputs_hash is not None and dash.overview_summary:
+        dash.overview_inputs_hash = dash_update.overview_inputs_hash
+    if dash_update.overview_model is not None and dash.overview_summary:
+        dash.overview_model = dash_update.overview_model
 
     dash.updated_at = datetime.now(timezone.utc)
     db.commit()
 
+    audit_after = (
+        {"overview_source": dash.overview_source, "has_overview": bool(dash.overview_summary)}
+        if dash_update.overview_summary is not None
+        else None
+    )
     audit(
         session=db,
         tenant_id=user.tenant_id,
@@ -1244,11 +1266,138 @@ def update_dashboard_metadata(
         entity_id=dash.id,
         action="update_dashboard",
         actor=user.email,
+        after=audit_after,
         request=request,
     )
     db.commit()
 
     return get_dashboard_or_404(dash.id, db, user)
+
+
+_SUMMARY_RATE_LOCK = threading.Lock()
+_SUMMARY_RATE_WINDOWS: dict[str, list[float]] = {}
+_INFLIGHT_SUMMARY_LOCK = threading.Lock()
+_INFLIGHT_SUMMARY_KEYS: set[str] = set()
+
+
+def _parse_rate_limit(spec: str) -> tuple[int, int]:
+    parts = (spec or "10/hour").strip().lower().split("/", 1)
+    try:
+        count = max(1, int(parts[0]))
+    except ValueError:
+        count = 10
+    unit = parts[1] if len(parts) > 1 else "hour"
+    window_map = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600, "day": 86400}
+    return count, window_map.get(unit.rstrip("s"), 3600)
+
+
+def _enforce_summary_rate_limit(user_id: uuid.UUID) -> None:
+    settings = get_settings()
+    limit_count, window_seconds = _parse_rate_limit(settings.dashboard_summary_rate_limit)
+    now = time.time()
+    key = str(user_id)
+    with _SUMMARY_RATE_LOCK:
+        hits = [ts for ts in _SUMMARY_RATE_WINDOWS.get(key, []) if now - ts < window_seconds]
+        if len(hits) >= limit_count:
+            retry_after = max(1, int(window_seconds - (now - hits[0])))
+            _SUMMARY_RATE_WINDOWS[key] = hits
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Summary generation rate limit exceeded ({limit_count} per {window_seconds // 60 or window_seconds} {'minutes' if window_seconds >= 60 else 'seconds'}). Try again in {retry_after}s.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        hits.append(now)
+        _SUMMARY_RATE_WINDOWS[key] = hits
+
+
+@router.post("/{dash_id}/summary/generate", response_model=SummaryGenerateOut)
+def generate_dashboard_summary(
+    dash_id: uuid.UUID,
+    request: Request,
+    payload: SummaryGenerateRequest = Body(default=SummaryGenerateRequest()),
+    db: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Generate an AI overview summary preview for a dashboard (creator only, never auto-saved)."""
+    dash = get_dashboard_or_404(dash_id, db, user)
+
+    policy = db.scalar(select(TenantPolicy).where(TenantPolicy.tenant_id == user.tenant_id))
+    if policy is not None and not policy.allow_dashboard_ai_summary:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="AI dashboard summaries are disabled by your organization administrator.",
+        )
+
+    _enforce_summary_rate_limit(user.id)
+
+    inflight_key = f"{user.id}:{dash.id}"
+    with _INFLIGHT_SUMMARY_LOCK:
+        if inflight_key in _INFLIGHT_SUMMARY_KEYS:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A summary generation is already in progress for this dashboard.",
+            )
+        _INFLIGHT_SUMMARY_KEYS.add(inflight_key)
+
+    try:
+        settings = get_settings()
+        facts = build_dashboard_facts(dash, db, user, insight_runner=execute_insight_for_user)
+
+        cache = DashboardResultCache.get_instance()
+        perm_hash = cache.compute_permission_hash(user, None, db)
+        cache_key = f"dash_summary:{user.tenant_id}:{user.id}:{dash.id}:{facts.inputs_hash}:{perm_hash}"
+
+        if not payload.force:
+            cached = cache.get_raw(cache_key)
+            if cached:
+                return SummaryGenerateOut(**cached)
+
+        gen_res = generate_grounded_summary(facts, markdown_validator=validate_safe_markdown_text)
+        now = datetime.now(timezone.utc)
+
+        response_payload = {
+            "summary_markdown": gen_res["summary_markdown"],
+            "citations": [
+                {"ref": c.ref, "widget_id": c.widget_id, "title": c.title, "tab": c.tab}
+                for c in facts.citations
+            ],
+            "skipped": [
+                {"widget_id": s.widget_id, "title": s.title, "tab": s.tab, "reason": s.reason}
+                for s in facts.skipped
+            ],
+            "data_as_of": facts.data_as_of,
+            "model": gen_res["model"],
+            "generated_at": now.isoformat(),
+            "inputs_hash": facts.inputs_hash,
+            "warnings": gen_res["warnings"],
+            "fallback": gen_res["fallback"],
+        }
+
+        if not gen_res["fallback"]:
+            cache.set_raw(cache_key, response_payload, ttl=settings.dashboard_summary_cache_ttl_seconds)
+
+        audit(
+            session=db,
+            tenant_id=user.tenant_id,
+            entity_type="dashboard",
+            entity_id=dash.id,
+            action="generate_dashboard_summary",
+            actor=user.email,
+            after={
+                "widget_count": facts.included_widget_count,
+                "skipped_count": len(facts.skipped),
+                "provider": gen_res["model"],
+                "has_warnings": bool(gen_res["warnings"]),
+                "fallback": gen_res["fallback"],
+            },
+            request=request,
+        )
+        db.commit()
+
+        return SummaryGenerateOut(**response_payload)
+    finally:
+        with _INFLIGHT_SUMMARY_LOCK:
+            _INFLIGHT_SUMMARY_KEYS.discard(inflight_key)
 
 
 @router.delete("/{dash_id}")

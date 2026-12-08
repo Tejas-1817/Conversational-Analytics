@@ -919,11 +919,13 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({ isOpen, onClos
                       key={connector.id}
                       onClick={() => handleSelectConnector(connector)}
                       style={{
-                        border: connector.isAvailable ? '1px solid var(--border-color)' : '1px solid #ECEEF3',
+                        border: connector.isAvailable ? '1px solid var(--border-color)' : '1px solid #E2E8F0',
                         borderRadius: 'var(--radius)',
                         padding: '14px 12px',
-                        background: 'var(--bg-card)',
-                        cursor: 'pointer',
+                        background: connector.isAvailable ? 'var(--bg-card)' : '#F8FAFC',
+                        cursor: connector.isAvailable ? 'pointer' : 'not-allowed',
+                        opacity: connector.isAvailable ? 1 : 0.6,
+                        filter: connector.isAvailable ? 'none' : 'grayscale(100%)',
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
@@ -931,18 +933,18 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({ isOpen, onClos
                         gap: '8px',
                         position: 'relative',
                         transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-                        boxShadow: 'var(--shadow-xs)',
+                        boxShadow: connector.isAvailable ? 'var(--shadow-xs)' : 'none',
                         userSelect: 'none',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = connector.isAvailable ? 'var(--primary)' : '#D1D5DB';
+                        if (!connector.isAvailable) return;
+                        e.currentTarget.style.borderColor = 'var(--primary)';
                         e.currentTarget.style.transform = 'translateY(-2px)';
-                        e.currentTarget.style.boxShadow = connector.isAvailable
-                          ? '0 6px 16px rgba(59, 130, 246, 0.12)'
-                          : '0 4px 10px rgba(0, 0, 0, 0.05)';
+                        e.currentTarget.style.boxShadow = '0 6px 16px rgba(59, 130, 246, 0.12)';
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = connector.isAvailable ? 'var(--border-color)' : '#ECEEF3';
+                        if (!connector.isAvailable) return;
+                        e.currentTarget.style.borderColor = 'var(--border-color)';
                         e.currentTarget.style.transform = 'translateY(0)';
                         e.currentTarget.style.boxShadow = 'var(--shadow-xs)';
                       }}
@@ -969,7 +971,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({ isOpen, onClos
                       </div>
 
                       {/* Name */}
-                      <div style={{ fontWeight: 600, fontSize: '13px', color: 'var(--text-main)' }}>
+                      <div style={{ fontWeight: 600, fontSize: '13px', color: connector.isAvailable ? 'var(--text-main)' : 'var(--text-muted)' }}>
                         {connector.name}
                       </div>
 

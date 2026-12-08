@@ -193,8 +193,8 @@ class TestDashboardsAPI:
             )
         assert exc_info.value.status_code == 404
 
-    def test_get_published_dashboard_by_other_user_succeeds(self):
-        """A published dashboard can be read by other users in the tenant."""
+    def test_get_published_dashboard_by_other_user_returns_404(self):
+        """Even legacy published dashboards are invisible to other users in the tenant (404)."""
         dash_id = uuid.uuid4()
         published_dash = Dashboard(
             id=dash_id,
@@ -208,12 +208,13 @@ class TestDashboardsAPI:
         )
         self.mock_db.scalar.return_value = published_dash
 
-        res = get_dashboard(
-            dash_id=dash_id,
-            db=self.mock_db,
-            user=USER_OTHER,
-        )
-        assert res.name == "Published Overview"
+        with pytest.raises(HTTPException) as exc_info:
+            get_dashboard(
+                dash_id=dash_id,
+                db=self.mock_db,
+                user=USER_OTHER,
+            )
+        assert exc_info.value.status_code == 404
 
     def test_other_user_cannot_update_or_delete_dashboard(self):
         """Non-owner non-admin cannot edit or delete another user's dashboard (403)."""
@@ -239,8 +240,7 @@ class TestDashboardsAPI:
                 db=self.mock_db,
                 user=USER_OTHER,
             )
-        assert exc_patch.value.status_code == 403
-        assert "Only the dashboard owner" in exc_patch.value.detail
+        assert exc_patch.value.status_code == 404
 
         # Attempt DELETE
         with pytest.raises(HTTPException) as exc_del:
@@ -250,8 +250,7 @@ class TestDashboardsAPI:
                 db=self.mock_db,
                 user=USER_OTHER,
             )
-        assert exc_del.value.status_code == 403
-        assert "Only the dashboard owner" in exc_del.value.detail
+        assert exc_del.value.status_code == 404
 
     def test_save_insight_strips_raw_rows_and_does_not_touch_approved_sql(self):
         """
@@ -426,7 +425,7 @@ class TestDashboardsAPI:
         res_locked = run_insight(
             insight_id=insight_id,
             db=self.mock_db,
-            user=USER_OTHER,
+            user=USER_OWNER,
         )
         assert res_locked.status == "locked"
         assert res_locked.locked is True
@@ -448,7 +447,7 @@ class TestDashboardsAPI:
         res_ok = run_insight(
             insight_id=insight_id,
             db=self.mock_db,
-            user=USER_OTHER,
+            user=USER_OWNER,
         )
         assert res_ok.status == "success"
         assert res_ok.locked is False

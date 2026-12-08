@@ -26,7 +26,7 @@ vi.mock('react-grid-layout', () => {
     default: MockRGL,
     Responsive: MockRGL,
     ResponsiveGridLayout: MockRGL,
-    useContainerWidth: () => ({ width: 1200, containerRef: { current: null }, mounted: true, measureWidth: () => {} }),
+    useContainerWidth: () => ({ width: 1200, containerRef: { current: null }, mounted: true, measureWidth: () => { } }),
   };
 });
 
@@ -304,6 +304,144 @@ describe('Dashboards Page', () => {
           method: 'POST',
         })
       );
+    });
+  });
+
+  it('disables Summarize button when dashboard has no insight widgets', async () => {
+    (apiModule.fetchApi as any).mockImplementation((path: string) => {
+      if (path === '/dashboards') {
+        return Promise.resolve([{ ...sampleDashboards[0], widgets: [] }]);
+      }
+      if (path === '/dashboards/dash-1') {
+        return Promise.resolve({ ...sampleDashboards[0], widgets: [] });
+      }
+      if (path === '/dashboards/insights') return Promise.resolve([]);
+      return Promise.resolve({});
+    });
+
+    render(<Dashboards />);
+
+    const summarizeBtn = await screen.findByRole('button', { name: /Summarize/i });
+    expect((summarizeBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('supports loading, cancel, preview, citations, warnings, skipped, regenerate, discard, and save', async () => {
+    let rejectSummary: ((err: any) => void) | null = null;
+    let callCount = 0;
+
+    (apiModule.fetchApi as any).mockImplementation((path: string, options?: any) => {
+      if (path === '/dashboards') return Promise.resolve(sampleDashboards);
+      if (path === '/dashboards/dash-1' && options?.method === 'PATCH') {
+        const body = JSON.parse(options.body);
+        return Promise.resolve({ ...sampleDashboards[0], ...body });
+      }
+      if (path === '/dashboards/dash-1') return Promise.resolve(sampleDashboards[0]);
+      if (path === '/dashboards/insights') return Promise.resolve(sampleAvailableInsights);
+      if (path === '/dashboards/insights/insight-1/run') {
+        return Promise.resolve({ status: 'success', locked: false, data: [{ quarter: 'Q1', mrr: 120000 }], columns: ['quarter', 'mrr'], column_types: {}, row_count: 1 });
+      }
+      if (path === '/dashboards/dash-1/summary/generate') {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((_, reject) => {
+            rejectSummary = reject;
+          });
+        }
+        return Promise.resolve({
+          summary_markdown: 'MRR reached 120000 in Q1 [W1].',
+          citations: [{ ref: 'W1', widget_id: 'widget-1', title: 'Quarterly MRR Trend', tab: 'Main' }],
+          skipped: [{ widget_id: 'widget-2', title: 'Locked Widget', tab: 'Main', reason: 'no access' }],
+          data_as_of: '2026-12-01T10:00:00Z',
+          model: 'gemini-test',
+          generated_at: '2026-12-01T10:05:00Z',
+          inputs_hash: 'hash-1',
+          warnings: ['Check figure X'],
+          fallback: false,
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    render(<Dashboards />);
+
+    const summarizeBtn = await screen.findByRole('button', { name: /Summarize/i });
+    expect((summarizeBtn as HTMLButtonElement).disabled).toBe(false);
+
+    // 1. Trigger loading then Cancel
+    fireEvent.click(summarizeBtn);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Reading 1 insight/i).length).toBeGreaterThanOrEqual(1);
+    });
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+    fireEvent.click(cancelBtn);
+    if (rejectSummary) {
+      const abortErr: any = new Error('Aborted');
+      abortErr.name = 'AbortError';
+      (rejectSummary as any)(abortErr);
+    }
+
+    // 2. Generate preview
+    fireEvent.click(summarizeBtn);
+    await waitFor(() => {
+      expect(screen.getByText('AI-generated')).toBeDefined();
+      expect(screen.getByText(/Based on 1 insight/i)).toBeDefined();
+      expect(screen.getByText(/1 insight skipped: no access/i)).toBeDefined();
+      expect(screen.getByText('Check figure X')).toBeDefined();
+    });
+
+    // 3. Click citation chip
+    const scrollIntoViewMock = vi.fn();
+    const widgetEl = document.getElementById('widget-widget-1');
+    if (widgetEl) widgetEl.scrollIntoView = scrollIntoViewMock;
+    fireEvent.click(screen.getByRole('button', { name: /\[W1\] Quarterly MRR Trend/i }));
+    await waitFor(() => {
+      expect(scrollIntoViewMock).toHaveBeenCalled();
+    });
+
+    // 4. Regenerate
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate' }));
+    await waitFor(() => {
+      expect(apiModule.fetchApi).toHaveBeenCalledWith(
+        '/dashboards/dash-1/summary/generate',
+        expect.objectContaining({ body: JSON.stringify({ force: true }) })
+      );
+    });
+
+    // 5. Save as overview
+    fireEvent.click(screen.getByRole('button', { name: 'Save as overview' }));
+    await waitFor(() => {
+      expect(apiModule.fetchApi).toHaveBeenCalledWith(
+        '/dashboards/dash-1',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: expect.stringContaining('"overview_source":"ai"'),
+        })
+      );
+    });
+  });
+
+  it('displays friendly error when summary generation is rate limited or disabled', async () => {
+    (apiModule.fetchApi as any).mockImplementation((path: string) => {
+      if (path === '/dashboards') return Promise.resolve(sampleDashboards);
+      if (path === '/dashboards/dash-1') return Promise.resolve(sampleDashboards[0]);
+      if (path === '/dashboards/insights') return Promise.resolve([]);
+      if (path === '/dashboards/insights/insight-1/run') {
+        return Promise.resolve({ status: 'success', locked: false, data: [], columns: [], column_types: {}, row_count: 0 });
+      }
+      if (path === '/dashboards/dash-1/summary/generate') {
+        const err: any = new Error('Summary generation rate limit exceeded.');
+        err.status = 429;
+        return Promise.reject(err);
+      }
+      return Promise.resolve({});
+    });
+
+    render(<Dashboards />);
+    const summarizeBtn = await screen.findByRole('button', { name: /Summarize/i });
+    fireEvent.click(summarizeBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('rate limit');
     });
   });
 });

@@ -90,6 +90,8 @@ class DomainOut(BaseModel):
     status: str
     source_id: Optional[uuid.UUID] = None
     source_name: Optional[str] = None
+    source_type: Optional[str] = None
+    created_by: Optional[str] = None
     table_count: int = 0
     document_count: int = 0
     created_at: datetime
@@ -212,10 +214,12 @@ def list_domains(
             table_cnt = session.query(DomainTable).filter(DomainTable.domain_id == d.id).count()
             doc_cnt = session.query(DomainDocument).filter(DomainDocument.domain_id == d.id).count()
             source_name = None
+            source_type = None
             if d.source_id:
                 ds = session.query(DataSource).filter(DataSource.id == d.source_id).first()
                 if ds:
                     source_name = ds.name
+                    source_type = ds.type
 
             result.append(DomainOut(
                 id=d.id,
@@ -224,6 +228,8 @@ def list_domains(
                 status=d.status,
                 source_id=d.source_id,
                 source_name=source_name,
+                source_type=source_type,
+                created_by=d.created_by,
                 table_count=table_cnt,
                 document_count=doc_cnt,
                 created_at=d.created_at,

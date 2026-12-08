@@ -24,6 +24,13 @@ class Settings(BaseSettings):
     dashboard_cache_ttl_seconds: int = 300  # 5 minutes
     dashboard_cache_max_bytes: int = 1_048_576  # 1 MB per result
 
+    # Dashboard AI Summary Settings
+    dashboard_summary_max_widgets: int = 12
+    dashboard_summary_max_facts_chars: int = 12000
+    dashboard_summary_rate_limit: str = "10/hour"
+    dashboard_summary_cache_ttl_seconds: int = 300
+    dashboard_summary_timeout_seconds: int = 45
+
     # JWT Auth settings
     jwt_secret: str = "super-secret-change-in-production"
     jwt_algorithm: str = "HS256"

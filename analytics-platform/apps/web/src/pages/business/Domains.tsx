@@ -13,8 +13,6 @@ import {
   ThumbsUp,
   ThumbsDown,
   Info,
-  BookOpen,
-  Share2,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -36,6 +34,8 @@ export interface Domain {
   table_count?: number;
   source_id?: string | null;
   source_name?: string | null;
+  source_type?: string | null;
+  created_by?: string | null;
   data_sources?: string[];
   dashboards_count?: number;
   agents_count?: number;
@@ -94,7 +94,6 @@ export const Domains: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [ownerFilter, setOwnerFilter] = useState('all');
-  const [showHidden, setShowHidden] = useState(false);
 
   // Sorting
   const [sortField, setSortField] = useState<keyof Domain>('updated_at');
@@ -172,11 +171,64 @@ export const Domains: React.FC = () => {
     navigate(tab ? `/domains/${domain.id}?tab=${tab}` : `/domains/${domain.id}`);
   };
 
+  // Derive real-time filter options from loaded domains
+  const availableSourceTypes = useMemo(() => {
+    const labelMap: Record<string, string> = {
+      postgres: 'PostgreSQL',
+      postgresql: 'PostgreSQL',
+      mysql: 'MySQL',
+      excel: 'Excel (.xlsx)',
+      snowflake: 'Snowflake',
+      bigquery: 'BigQuery',
+      mssql: 'SQL Server',
+      redshift: 'Redshift',
+      databricks: 'Databricks',
+      github: 'Git Repository',
+    };
+    const seen = new Map<string, string>();
+    domains.forEach((d) => {
+      if (d.is_hidden) return;
+      const raw = d.source_type?.trim();
+      if (raw) {
+        const key = raw.toLowerCase();
+        if (!seen.has(key)) {
+          seen.set(key, labelMap[key] || raw);
+        }
+      }
+    });
+    return Array.from(seen.entries())
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [domains]);
+
+  const availableOwners = useMemo(() => {
+    const seen = new Map<string, string>();
+    domains.forEach((d) => {
+      if (d.is_hidden) return;
+      const owners = [
+        ...(d.admins || []),
+        ...(d.created_by ? [d.created_by] : []),
+      ];
+      owners.forEach((owner) => {
+        const trimmed = owner?.trim();
+        if (trimmed) {
+          const key = trimmed.toLowerCase();
+          if (!seen.has(key)) {
+            seen.set(key, trimmed);
+          }
+        }
+      });
+    });
+    return Array.from(seen.entries())
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [domains]);
+
   // Filtered & Sorted Domains
   const filteredDomains = useMemo(() => {
     return domains
       .filter((d) => {
-        if (!showHidden && d.is_hidden) return false;
+        if (d.is_hidden) return false;
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase();
           const matchName = d.name?.toLowerCase().includes(q);
@@ -184,16 +236,19 @@ export const Domains: React.FC = () => {
           if (!matchName && !matchDesc) return false;
         }
         if (sourceFilter !== 'all') {
+          const target = sourceFilter.toLowerCase();
           const matchSource =
-            d.source_name?.toLowerCase().includes(sourceFilter.toLowerCase()) ||
-            (d.data_sources &&
-              d.data_sources.some((s) => s.toLowerCase().includes(sourceFilter.toLowerCase())));
+            d.source_type?.toLowerCase() === target ||
+            (!d.source_type &&
+              (d.source_name?.toLowerCase().includes(target) ||
+                (d.data_sources && d.data_sources.some((s) => s.toLowerCase().includes(target)))));
           if (!matchSource) return false;
         }
         if (ownerFilter !== 'all') {
-          const matchOwner = d.admins?.some((a) =>
-            a.toLowerCase().includes(ownerFilter.toLowerCase())
-          );
+          const target = ownerFilter.toLowerCase();
+          const matchOwner =
+            d.created_by?.toLowerCase() === target ||
+            d.admins?.some((a) => a.toLowerCase() === target);
           if (!matchOwner) return false;
         }
         return true;
@@ -214,7 +269,7 @@ export const Domains: React.FC = () => {
         if (valA > valB) return sortAsc ? 1 : -1;
         return 0;
       });
-  }, [domains, searchQuery, sourceFilter, ownerFilter, showHidden, sortField, sortAsc]);
+  }, [domains, searchQuery, sourceFilter, ownerFilter, sortField, sortAsc]);
 
   // Pagination slice
   const paginatedDomains = useMemo(() => {
@@ -255,31 +310,6 @@ export const Domains: React.FC = () => {
         >
           Domains
         </h1>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <button
-            className="btn-ghost"
-            title="Documentation"
-            style={{
-              padding: '6px',
-              borderRadius: 'var(--radius-sm)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            <BookOpen size={18} />
-          </button>
-          <button
-            className="btn-ghost"
-            title="Share & Permissions"
-            style={{
-              padding: '6px',
-              borderRadius: 'var(--radius-sm)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            <Share2 size={18} />
-          </button>
-        </div>
       </div>
 
       {/* 2. FILTER & ACTION TOOLBAR */}
@@ -293,7 +323,7 @@ export const Domains: React.FC = () => {
           marginBottom: '1rem',
         }}
       >
-        {/* Left Side: Search + Dropdowns + Show Hidden */}
+        {/* Left Side: Search + Dropdowns */}
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           {/* Search Box */}
           <div
@@ -354,12 +384,11 @@ export const Domains: React.FC = () => {
               }}
             >
               <option value="all">Filter by data source type</option>
-              <option value="postgres">PostgreSQL</option>
-              <option value="mysql">MySQL</option>
-              <option value="excel">Excel (.xlsx)</option>
-              <option value="snowflake">Snowflake</option>
-              <option value="bigquery">BigQuery</option>
-              <option value="mssql">SQL Server</option>
+              {availableSourceTypes.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
             <ChevronDown
               size={14}
@@ -395,8 +424,11 @@ export const Domains: React.FC = () => {
               }}
             >
               <option value="all">Filter by owner</option>
-              <option value="admin">Admin</option>
-              <option value="girish">Girish Ch...</option>
+              {availableOwners.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
             <ChevronDown
               size={14}
@@ -410,48 +442,6 @@ export const Domains: React.FC = () => {
               }}
             />
           </div>
-
-          {/* Show hidden Switch Toggle */}
-          <label
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontSize: '13px',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              userSelect: 'none',
-              marginLeft: '4px',
-            }}
-          >
-            <div
-              onClick={() => setShowHidden(!showHidden)}
-              style={{
-                width: '36px',
-                height: '20px',
-                borderRadius: '10px',
-                background: showHidden ? 'var(--primary)' : '#CBD5E1',
-                position: 'relative',
-                transition: 'background 0.2s',
-                cursor: 'pointer',
-              }}
-            >
-              <div
-                style={{
-                  width: '16px',
-                  height: '16px',
-                  borderRadius: '50%',
-                  background: '#FFFFFF',
-                  position: 'absolute',
-                  top: '2px',
-                  left: showHidden ? '18px' : '2px',
-                  transition: 'left 0.2s',
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-                }}
-              />
-            </div>
-            Show hidden
-          </label>
         </div>
 
         {/* Right Side: + Add domain Button */}
@@ -687,7 +677,7 @@ export const Domains: React.FC = () => {
                   const dashCount = domain.dashboards_count ?? (domain.table_count ? Math.min(domain.table_count, 4) : 0);
                   const agentCount = domain.agents_count ?? 0;
                   const userCount = domain.users_count ?? 2;
-                  const adminLabel = (domain.admins && domain.admins[0]) || 'Admin';
+                  const adminLabel = (domain.admins && domain.admins[0]) || domain.created_by || 'Admin';
 
                   return (
                     <tr
@@ -768,7 +758,7 @@ export const Domains: React.FC = () => {
                                   background: 'var(--bg-dark)',
                                 }}
                               >
-                                <SourceLogo type={src} size={16} />
+                                <SourceLogo type={domain.source_type || src} size={16} />
                               </div>
                             ))}
                           </div>

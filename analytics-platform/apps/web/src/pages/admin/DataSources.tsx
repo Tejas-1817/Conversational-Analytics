@@ -172,7 +172,7 @@ export const DataSources = () => {
                 onChange={(e) => setSelectedTenantFilter(e.target.value)}
                 style={{ padding: '0.35rem 0.75rem', fontSize: '0.85rem' }}
               >
-                <option value="ALL">All Enterprises ({sources.length})</option>
+                <option value="ALL">All Enterprises ({tenants.length})</option>
                 {tenants.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.display_name || t.name}
