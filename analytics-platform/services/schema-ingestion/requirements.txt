@@ -43,3 +43,20 @@ sentence-transformers>=3.0  # on-device embedding model (no cloud API)
 chromadb>=0.5               # local persistent vector store
 psutil>=5.9.0               # performance telemetry and tracking
 flashrank>=0.2.9
+
+# Phase 1: Entity Extraction
+# spaCy 3.8.x required: 3.7.x has no Python 3.13 wheels (source build fails on blis/Cython)
+spacy>=3.8,<3.9
+en-core-web-lg @ https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl
+
+# Phase 2: Entity Linking
+fuzzywuzzy==0.18.0
+rapidfuzz>=3.0               # faster Levenshtein backend; python-Levenshtein 0.21.1 has no cp313 wheels
+neo4j==5.14.0
+
+# Phase 3: Agentic RAG
+# 0.3.x+ required: langchain 0.2.x pins numpy<2.0 which has no Python 3.13 wheels
+langgraph>=0.3,<1.0
+langchain>=0.3,<0.4
+langchain-openai>=0.3,<0.4
+langchain-community>=0.3,<0.4

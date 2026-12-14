@@ -89,12 +89,8 @@ export const UploadFilesModal: React.FC<UploadFilesModalProps> = ({
       formData.append('file', file);
 
       try {
-        const token = localStorage.getItem('token');
-        const res = await fetch(`/api/domains/${domainId}/documents`, {
+        const res = await fetchApi(`/api/domains/${domainId}/documents`, {
           method: 'POST',
-          headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
           body: formData,
         });
 

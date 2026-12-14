@@ -41,7 +41,7 @@ def _get_docling_converter():
         pdf_opts.do_ocr = bool(getattr(settings, "domain_docling_ocr", False))
         pdf_opts.do_table_structure = True
         pdf_opts.enable_remote_services = False      # Security: block remote calls during parse
-        pdf_opts.document_timeout = 120.0            # Security: prevent hung worker on corrupt PDFs
+        pdf_opts.document_timeout = float(getattr(settings, "domain_docling_timeout", 300.0))
         pdf_opts.generate_page_images = False        # Perf/Memory: avoid base64 page image bloat
         pdf_opts.generate_picture_images = False
 

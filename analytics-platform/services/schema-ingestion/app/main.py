@@ -208,6 +208,11 @@ app.include_router(deterministic_semantic.router)
 app.include_router(chat_sql.router)
 app.include_router(code_repos.router)
 
+# Phase 3: Agentic RAG — lazy import + register only when feature flag enabled
+if settings.enable_agentic_rag:
+    from app.api import agentic_rag
+    app.include_router(agentic_rag.router)
+
 
 # ---------------------------------------------------------------------------
 # Startup: Bootstrap admin user

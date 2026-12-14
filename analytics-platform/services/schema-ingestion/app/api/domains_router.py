@@ -4,6 +4,7 @@ Supports domain management, database connection & table scoping, document proces
 local file storage, LLM term extraction, and plain-English RAG query grounding.
 """
 from __future__ import annotations
+from app.models import DocumentEntity, DocumentEntityLink
 
 import os
 import hashlib
@@ -36,6 +37,7 @@ from app.services.domain_extractor import extract_domain_terms
 from app.embeddings.chroma_store import ChromaStore, EmbeddedObject
 from app.embeddings.registry import get_embedding_provider
 from app.chat_sql.llm_provider import LLMProvider
+from app.config import get_settings
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/domains", tags=["domains"])
@@ -732,9 +734,164 @@ def _process_document_background(
                 )
                 db.add(term_rec)
             db.commit()
+
+            # 2.5 Extract structured entities (Phase 1 - SAFE: feature flag controlled)
+            if get_settings().enable_document_entity_extraction:
+                try:
+                    from app.document_ingestion.entity_extractor import EntityExtractor
+                    
+                    extractor = EntityExtractor()
+                    entities = extractor.extract_entities(raw_text)
+                    
+                    if entities:
+                        entity_count = 0
+                        for entity_type, entity_list in entities.items():
+                            for entity in entity_list:
+                                entity_name = entity.get("name") or entity.get("value")
+                                entity_value = entity.get("value") if entity_type in ["amounts", "dates"] else None
+                                
+                                entity_rec = DocumentEntity(
+                                    document_id=file_id,
+                                    entity_type=entity_type.rstrip('s'),  # 'customers' -> 'customer'
+                                    entity_name=entity_name,
+                                    entity_value=entity_value,
+                                    confidence=entity["confidence"],
+                                    context=raw_text[max(0, entity["start"]-50):entity["end"]+50],
+                                    start_pos=entity["start"],
+                                    end_pos=entity["end"]
+                                )
+                                db.add(entity_rec)
+                                entity_count += 1
+                        
+                        db.commit()
+                        log.info("domain_entities_extracted", 
+                                file=file_name, 
+                                entity_count=entity_count,
+                                feature="phase1_entity_extraction")
+                except Exception as exc:
+                    db.rollback()
+                    log.warning("domain_entity_extraction_failed", 
+                            file=file_name, 
+                            error=str(exc),
+                            feature="phase1_entity_extraction")
         except Exception as exc:
             db.rollback()
             log.warning("domain_term_extraction_failed", file=file_name, error=str(exc))
+
+        # 2.6 Link entities to database (Phase 2 - SAFE: feature flag controlled)
+        if get_settings().enable_entity_linking:
+            try:
+                from app.document_ingestion.entity_linker import EntityLinker
+                
+                linker = EntityLinker(db, tenant_id, source_id)
+                
+                # Get all extracted entities for this document
+                doc_entities = db.query(DocumentEntity).filter(
+                    DocumentEntity.document_id == file_id
+                ).all()
+                
+                links_created = 0
+                for entity in doc_entities:
+                    db_id = None
+                    entity_type_db = None
+                    
+                    if entity.entity_type == "customer":
+                        db_id = linker.link_customer(entity.entity_name, entity.confidence)
+                        entity_type_db = "Customer"
+                    elif entity.entity_type == "product":
+                        db_id = linker.link_product(entity.entity_name, entity.confidence)
+                        entity_type_db = "Product"
+                    elif entity.entity_type == "organization":
+                        db_id = linker.link_account(entity.entity_name, entity.confidence)
+                        entity_type_db = "Account"
+                    
+                    if db_id:
+                        # Check if link already exists
+                        existing_link = db.query(DocumentEntityLink).filter(
+                            DocumentEntityLink.document_entity_id == entity.id,
+                            DocumentEntityLink.database_id == db_id
+                        ).first()
+                        
+                        if not existing_link:
+                            link = DocumentEntityLink(
+                                document_entity_id=entity.id,
+                                entity_type=entity_type_db,
+                                database_id=db_id,
+                                link_confidence=entity.confidence,
+                                link_method="fuzzy_match"
+                            )
+                            db.add(link)
+                            links_created += 1
+                
+                db.commit()
+                log.info("domain_entities_linked", 
+                        file=file_name, 
+                        links_created=links_created,
+                        feature="phase2_entity_linking")
+            except Exception as exc:
+                db.rollback()
+                log.warning("domain_entity_linking_failed", 
+                           file=file_name, 
+                           error=str(exc),
+                           feature="phase2_entity_linking")
+
+        # 2.7 Build unified graph (Phase 2 - SAFE: feature flag controlled)
+        if get_settings().enable_unified_graph:
+            try:
+                from app.graph.unified_graph import UnifiedKnowledgeGraph
+                
+                settings = get_settings()
+                graph = UnifiedKnowledgeGraph(
+                    neo4j_uri=settings.neo4j_uri,
+                    neo4j_user=settings.neo4j_user,
+                    neo4j_password=settings.neo4j_password
+                )
+                
+                try:
+                    # Add document node
+                    graph.add_document_node(
+                        doc_id=str(file_id),
+                        metadata={
+                            "file_name": file_name,
+                            "domain_id": str(domain_id),
+                            "document_type": "domain_document",
+                            "tenant_id": str(tenant_id)
+                        }
+                    )
+                    
+                    # Add entity links to graph
+                    entity_links = db.query(DocumentEntityLink).join(
+                        DocumentEntity, DocumentEntityLink.document_entity_id == DocumentEntity.id
+                    ).filter(
+                        DocumentEntity.document_id == file_id
+                    ).all()
+                    
+                    for link in entity_links:
+                        entity = db.query(DocumentEntity).filter(
+                            DocumentEntity.id == link.document_entity_id
+                        ).first()
+                        
+                        if entity:
+                            graph.add_entity_link(
+                                doc_id=str(file_id),
+                                entity_type=link.entity_type,
+                                entity_name=entity.entity_name,
+                                db_id=link.database_id,
+                                confidence=link.link_confidence
+                            )
+                    
+                    log.info("unified_graph_built", 
+                            file=file_name, 
+                            links=len(entity_links),
+                            feature="phase2_unified_graph")
+                finally:
+                    graph.close()
+                    
+            except Exception as exc:
+                log.warning("unified_graph_build_failed", 
+                           file=file_name, 
+                           error=str(exc),
+                           feature="phase2_unified_graph")
 
         # 3. Batch embed all chunks at once, then upsert to ChromaDB
         if chunks:
@@ -767,7 +924,6 @@ def _process_document_background(
                     error=str(exc),
                 )
             try:
-                from app.config import get_settings
                 if get_settings().rag_pipeline_v2:
                     from app.rag.ingest import index_domain_document
                     index_domain_document(

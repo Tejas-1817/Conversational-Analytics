@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: int = 60
     gemini_sql_max_output_tokens: int = 768
-    gemini_text_max_output_tokens: int = 8192
+    gemini_text_max_output_tokens: int = 16384
     gemini_fallback_models: str = ""
 
     # Shared SQL-generation setting
@@ -112,7 +112,23 @@ class Settings(BaseSettings):
     # Domain Document Parsing (Docling — MIT)
     domain_use_docling: bool = True
     domain_docling_ocr: bool = False  # Enable only for scanned image-only PDFs
+    domain_docling_timeout: float = 300.0
     
+    # =========================================================================
+    # Document RAG Feature Flags (Phase 1-3)
+    # =========================================================================
+    # Phase 1: Entity Extraction from documents
+    enable_document_entity_extraction: bool = True
+    
+    # Phase 2: Entity Linking + Unified Knowledge Graph
+    enable_entity_linking: bool = True
+    enable_unified_graph: bool = True
+    
+    # Phase 3: Agentic RAG for cross-domain queries
+    enable_agentic_rag: bool = True
+    enable_cross_domain_queries: bool = True
+    enable_document_aware_sql: bool = True
+
     # Text-to-SQL-specific retrieval and prompt limits
     chat_sql_rag_top_k: int = 12
     chat_sql_rag_distance_threshold: float = 0.75

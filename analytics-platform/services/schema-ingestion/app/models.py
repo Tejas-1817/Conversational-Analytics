@@ -7,6 +7,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -279,7 +280,44 @@ class DomainTerm(Base):
     category: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=text("now()"))
 
+# Phase 1: Document Entity Extraction Models
+class DocumentEntity(Base):
+    """Structured entities extracted from documents."""
+    __tablename__ = "document_entities"
+    
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domain_documents.id", ondelete="CASCADE"), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(50), nullable=False)   # customer, product, date, amount, organization
+    entity_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    entity_value: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    context: Mapped[str | None] = mapped_column(Text)
+    start_pos: Mapped[int | None] = mapped_column(Integer)
+    end_pos: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=text("now()"))
+    
+    links: Mapped[list["DocumentEntityLink"]] = relationship(back_populates="entity", cascade="all, delete-orphan")
 
+# Phase 2: Entity Linking
+class DocumentEntityLink(Base):
+    """Links between document entities and database records."""
+    __tablename__ = "document_entity_links"
+    __table_args__ = (
+        Index("idx_entity_links_entity_id", "document_entity_id"),
+        Index("idx_entity_links_db_id", "database_id", "entity_type"),
+        Index("idx_entity_links_confidence", "link_confidence"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    document_entity_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("document_entities.id", ondelete="CASCADE"), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(50), nullable=False)  # Customer, Product, Account
+    database_id: Mapped[str] = mapped_column(Text, nullable=False)
+    link_confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    link_method: Mapped[str | None] = mapped_column(String(50))
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=text("now()"))
+
+    entity: Mapped["DocumentEntity"] = relationship(back_populates="links")
+    
 class IndexMeta(Base):
     __tablename__ = "index_meta"
     __table_args__ = (UniqueConstraint("table_id", "index_name"),)
