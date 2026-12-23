@@ -13,7 +13,7 @@ log = structlog.get_logger(__name__)
 
 #  FALLBACK_SCHEMA_FILE = r"C:\Users\Admin\Downloads\Analytics_Database_Schema.txt"
 from pathlib import Path as _Path
-_BASE_DIR = _Path(__file__).resolve().parents[4]
+_BASE_DIR = _Path(__file__).resolve().parents[2]
 FALLBACK_SCHEMA_FILE = str(
     _BASE_DIR / "storage" / "schemas"
     / "00000000-0000-0000-0000-000000000001"

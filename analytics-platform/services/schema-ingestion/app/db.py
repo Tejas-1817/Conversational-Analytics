@@ -21,7 +21,7 @@ def get_engine():
             except ImportError:
                 # Fallback to psycopg (v3) driver if psycopg2 is not installed
                 db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
-        _engine = create_engine(db_url, pool_pre_ping=True, pool_size=5)
+        _engine = create_engine(db_url, pool_pre_ping=True, pool_size=20)
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 

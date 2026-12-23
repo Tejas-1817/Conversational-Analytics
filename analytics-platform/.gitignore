@@ -11,3 +11,10 @@ node_modules/
 .ruff_cache/
 storage/
 scratch/
+
+# Generated vector embeddings (local ChromaDB)
+chroma_store/
+*.sqlite3
+
+# Local DB backups
+backup_metadata.sql

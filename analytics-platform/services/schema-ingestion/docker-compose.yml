@@ -27,6 +27,7 @@ services:
       - "8000:8000"   # host port 8080 (8000 was taken on this machine); container still listens on 8000
     volumes:
       - ./app:/srv/app
+      - chroma_data:/srv/chroma_store
     depends_on:
       - metadata-db
       - redis
@@ -40,6 +41,7 @@ services:
       REDIS_URL: redis://redis:6379/0
     volumes:
       - ./app:/srv/app
+      - chroma_data:/srv/chroma_store
     depends_on:
       - metadata-db
       - redis
@@ -58,3 +60,4 @@ services:
 
 volumes:
   metadata_data:
+  chroma_data:
