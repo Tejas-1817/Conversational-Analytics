@@ -77,6 +77,7 @@ class Settings(BaseSettings):
 
     # Feature Flags
     enable_enterprise_visualizations: bool = True
+    enable_strategy_intent: bool = True
 
     # Phase 2 — Embedding pipeline
     embedding_model: str = "all-MiniLM-L6-v2"   # sentence-transformers model name

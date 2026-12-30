@@ -4,24 +4,20 @@ Orchestrates SchemaProvider, PromptBuilder, LLMProvider, and SQLValidator
 to handle Text-to-SQL requests.
 """
 import hashlib
-import threading
 import json
 import re
+import threading
 import uuid
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal
 
-from sqlalchemy.orm import selectinload
-from datetime import date, datetime, timezone, timedelta
-from typing import Any, Dict
-
 import structlog
+from sqlalchemy.orm import selectinload
 
-from app.chat_sql.chat_recommender import ChatRecommender
-from app.config import get_settings
-from app.engine.retrieval_service import RetrievalService
 from app.chat_sql.answer_synthesizer import AnswerSynthesizer
+from app.chat_sql.chat_recommender import ChatRecommender
 from app.chat_sql.llm_provider import (
     LLMProvider,
     LLMProviderError,
@@ -32,19 +28,20 @@ from app.chat_sql.prompt_builder import PromptBuilder
 from app.chat_sql.schema_provider import SchemaProvider
 from app.chat_sql.sql_executor import SQLExecutor
 from app.chat_sql.sql_validator import SQLValidator
+from app.config import get_settings
+from app.engine.retrieval_service import RetrievalService
+from app.models import (
+    Conversation,
+    ConversationMessage,
+    DataSource,
+    Domain,
+    DomainTerm,
+    TableMeta,
+)
+from app.strategy import StrategyService
 
 log = structlog.get_logger(__name__)
 # MAX_FULL_SCHEMA_CHARS = 18_000
-
-from app.models import (Conversation, 
-    ConversationMessage, 
-    DataSource, 
-    TableMeta, 
-    ColumnMeta,
-    Domain,
-    DomainTable,
-    DomainTerm,
-)
 
 def _build_table_schema_block(table: TableMeta) -> str:
     """Build compact SQL-generation context for one physical table."""
@@ -198,7 +195,17 @@ class IntentRouter:
         "data overview",
         "schema overview",
     )
-    
+
+    DATA_REQUEST_PATTERNS = (
+        r"\bshow\s+(me\s+)?(all\s+)?\d+\s+",      # "show me all 40..."
+        r"\blist\s+(all\s+)?\d+\s+",               # "list all 40..."
+        r"\btop\s+\d+\s+",                          # "top 10..."
+        r"\branked\s+by\b",                         # "ranked by..."
+        r"\bsorted\s+by\b",                         # "sorted by..."
+        r"\border\s+by\b",                          # "order by..."
+        r"\bwhich\s+\w+\s+(are|is)\s+(the\s+)?(top|best|worst|highest|lowest)\b",  # "which accounts are the top..."
+    )
+
     @classmethod
     def classify(
         cls,
@@ -473,7 +480,7 @@ class ChatService:
             try:
                 db_session.rollback()
             except Exception:
-                pass
+                log.debug("rollback_after_failure_failed")
             return str(conversation_id) if conversation_id else ""
 
 
@@ -488,7 +495,8 @@ class ChatService:
         user: Any | None = None,
         cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
-        """Loads connected database schema, prompts LLM, executes SQL, synthesizes answer, persists messages, and returns DTO."""
+        """Load schema, prompt LLM, execute SQL, synthesize answer,
+        persist messages, and return DTO."""
         # 1. Validate request context and resolve the selected source
         if db_session is None or user is None:
             raise ValueError(
@@ -591,7 +599,11 @@ class ChatService:
                         )
                         if isinstance(result_rows, list) and result_rows:
                             sample_rows = result_rows[:10]
-                            entry += f"\n[Previous Result Sample (first {len(sample_rows)} rows)]: {json.dumps(sample_rows, default=str)[:1200]}"
+                            sample_json = json.dumps(sample_rows, default=str)[:1200]
+                            entry += (
+                                f"\n[Previous Result Sample (first {len(sample_rows)} rows)]: "
+                                f"{sample_json}"
+                            )
                 context_parts.append(entry)
 
             conversation_context = "\n\n".join(context_parts)[-6_000:]
@@ -669,13 +681,20 @@ class ChatService:
         )
 
         from app.api.deps import get_user_permitted_table_ids
-        permitted_table_ids = get_user_permitted_table_ids(db_session, user, active_source.id) if (user and getattr(user, "role", "") != "ADMIN") else None
+        permitted_table_ids = (
+            get_user_permitted_table_ids(db_session, user, active_source.id)
+            if (user and getattr(user, "role", "") != "ADMIN")
+            else None
+        )
         if permitted_table_ids is not None:
             source_tables = [t for t in source_tables if t.id in permitted_table_ids]
 
         if not source_tables:
             if permitted_table_ids is not None:
-                denied_msg = "Access Denied: You do not have permission to query any tables in this data source. Contact your enterprise administrator."
+                denied_msg = (
+                    "Access Denied: You do not have permission to query any tables "
+                    "in this data source. Contact your enterprise administrator."
+                )
                 _check_cancelled()
                 res_conv_id = self._persist_exchange(
                     db_session=db_session,
@@ -704,7 +723,7 @@ class ChatService:
                     "database": db_name,
                     "column_types": {},
                 }
-            
+
         if not source_tables:
             not_ingested_msg = (
                 "I can provide an analytics overview after this file has been connected and its "
@@ -836,7 +855,7 @@ class ChatService:
 
         if permitted_table_ids is not None:
             schema_text = "\n\n".join([_build_table_schema_block(t) for t in source_tables])
-        elif len(full_schema_text) <= max_schema_chars: 
+        elif len(full_schema_text) <= max_schema_chars:
             schema_text = full_schema_text
         else:
             schema_text = _schema_text_from_rag_v2(
@@ -956,12 +975,12 @@ class ChatService:
                         )
 
                     schema_text = "\n\n".join(fallback_blocks)
-                
+
         # 3. Assemble Unified Context Layer (Data, Business, Governance)
         context_layer_str = ""
         try:
             from app.context_layer.engine import ContextLayerEngine
-            
+
             # Extract names of tables retrieved for this query
             relevant_tbl_names = [t.table_name for t in (source_tables or [])]
 
@@ -974,14 +993,14 @@ class ChatService:
                 relevant_tables=relevant_tbl_names,
             )
             context_layer_str = ctx_package["formatted_text"]
-            
+
         except Exception as ctx_err:
             # SAFEGUARD: Graceful degradation if Context Layer encounters an unexpected error
             log.warning("context_layer_assembly_warning", error=str(ctx_err))
             try:
                 db_session.rollback()
             except Exception:
-                pass
+                log.debug("rollback_after_context_layer_failure_failed")
             context_layer_str = "None"
 
 
@@ -1023,7 +1042,8 @@ class ChatService:
                         )
                         for ch in v2_chunks[:6]:
                             doc_snippets.append(
-                                f"[Doc: {ch.file_name or 'DomainFile'} | {ch.section_path or 'Section'}]\n{ch.text.strip()}"
+                                f"[Doc: {ch.file_name or 'DomainFile'} | "
+                                f"{ch.section_path or 'Section'}]\n{ch.text.strip()}"
                             )
                     else:
                         from app.embeddings.chroma_store import ChromaStore
@@ -1055,7 +1075,7 @@ class ChatService:
             base_ctx = "" if context_layer_str in ("", "None") else context_layer_str + "\n\n"
             context_layer_str = base_ctx + "\n\n".join(domain_rag_sections)
 
-        domain_context_str = context_layer_str        
+        domain_context_str = context_layer_str
         schema_inventory = "\n".join(
             f"- {table.schema_name}.{table.table_name}: "
             + ", ".join(
@@ -1067,48 +1087,59 @@ class ChatService:
         )
 
         if decision.intent == "strategy":
-            source_dialect = (active_source.type or "postgres").lower()
-            multi_results = {}
-            executed_sqls = []
-
-            # 1. Attempt Multi-Query Data Execution for Strategy & Opportunity Questions
-            try:
-                _check_cancelled()
-                multi_plan = self.llm_provider.plan_multi_queries(
+            if not get_settings().enable_strategy_intent:
+                disabled_answer = self.answer_synthesizer.synthesize_strategy(
                     question=question,
-                    schema_text=schema_text,
-                    dialect=source_dialect,
+                    schema_inventory=schema_inventory,
+                    domain_context=domain_context_str,
                     conversation_context=conversation_context,
                 )
-                if multi_plan:
-                    for item in multi_plan:
-                        sub_title = item.get("title", "Analysis")
-                        sub_sql = item.get("sql", "")
-                        sub_val = self.sql_validator.validate_sql(sub_sql, catalog=catalog, dialect=source_dialect)
-                        if sub_val != "UNANSWERABLE":
-                            _check_cancelled()
-                            r_data, _, _, _, r_err, _ = self.sql_executor.execute_query(sub_val, source=active_source)
-                            if not r_err and r_data:
-                                multi_results[sub_title] = r_data
-                                executed_sqls.append(sub_val)
-            except Exception as plan_err:
-                log.warning("strategy_multi_query_execution_failed", error=str(plan_err))
+                return {
+                    "success": True,
+                    "intent": decision.intent,
+                    "conversation_id": None,
+                    "question": question,
+                    "summary": disabled_answer,
+                    "answer": disabled_answer,
+                    "answer_markdown": disabled_answer,
+                    "sql": None,
+                    "rows": [],
+                    "columns": [],
+                    "row_count": 0,
+                    "visualization": "text",
+                    "follow_up_questions": [],
+                    "database": db_name,
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                }
 
-            # 2. If real data was gathered from the database, synthesize an Evidence-Backed Executive Report
-            if multi_results:
+            strategy_response = None
+            try:
                 _check_cancelled()
-                answer = self.answer_synthesizer.synthesize_multi_query_answer(
+                strategy_response = StrategyService.generate_insights(
+                    source_id=source_id,
                     question=question,
-                    multi_results=multi_results,
-                    domain_context=domain_context_str,
+                    user=user,
+                    db=db_session,
                 )
-                title = "Executive Strategic Analysis"
-                vis_type = "table"
-                first_rows = list(multi_results.values())[0]
-                first_cols = list(first_rows[0].keys()) if first_rows else []
-                combined_sql = ";\n\n".join(executed_sqls)
+            except Exception as strat_err:
+                log.warning("strategy_service_failed", error=str(strat_err))
+
+            if strategy_response and strategy_response.data_summary:
+                answer_parts = [strategy_response.summary]
+                answer_parts.extend(f"- {insight}" for insight in strategy_response.insights)
+
+                if strategy_response.charts:
+                    answer_parts.append("Recommended charts:")
+                    answer_parts.extend(
+                        f"- {chart.get('type', 'chart')}: {chart.get('title', '')}"
+                        for chart in strategy_response.charts
+                    )
+
+                answer = "\n\n".join(part for part in answer_parts if part)
+                title = "Strategy Insights"
+                vis_type = "text"
+                charts = strategy_response.charts
             else:
-                # 3. Fallback to schema-level strategic advice if queries could not be executed
                 _check_cancelled()
                 answer = self.answer_synthesizer.synthesize_strategy(
                     question=question,
@@ -1118,14 +1149,12 @@ class ChatService:
                 )
                 title = "Business Strategy & Roadmap"
                 vis_type = "text"
-                first_rows = []
-                first_cols = []
-                combined_sql = None
+                charts = []
 
             follow_ups = ChatRecommender.recommend(
                 intent="strategy",
                 question=question,
-                columns=first_cols,
+                columns=[],
                 schema_inventory=schema_inventory,
             )
 
@@ -1141,13 +1170,13 @@ class ChatService:
                 answer=answer,
                 title=title,
                 intent="strategy",
-                sql=combined_sql,
-                rows=first_rows,
-                columns=first_cols,
+                sql=None,
+                rows=[],
+                columns=[],
                 column_types={},
                 visualization=vis_type,
                 follow_up_questions=follow_ups,
-                row_count=sum(len(v) for v in multi_results.values()) if multi_results else 0,
+                row_count=0,
                 data_truncated=False,
                 execution_time_ms=0.0,
             )
@@ -1160,17 +1189,18 @@ class ChatService:
                 "answer": answer,
                 "answer_markdown": answer,
                 "summary": answer,
-                "sql": combined_sql,
-                "data": first_rows,
-                "rows": first_rows,
-                "result_data": first_rows,
-                "columns": first_cols,
+                "sql": None,
+                "data": [],
+                "rows": [],
+                "result_data": [],
+                "columns": [],
                 "column_types": {},
-                "row_count": sum(len(v) for v in multi_results.values()) if multi_results else 0,
-                "column_count": len(first_cols),
+                "row_count": 0,
+                "column_count": 0,
                 "data_truncated": False,
                 "visualization": vis_type,
                 "title": title,
+                "charts": charts,
                 "recommended_visualization": {
                     "visualization": vis_type,
                     "title": title,
@@ -1209,7 +1239,7 @@ class ChatService:
         )
 
         data_indicators = (
-            "chart", "graph", "plot", "by", "top", "per", "trend", 
+            "chart", "graph", "plot", "by", "top", "per", "trend",
             "sales", "revenue", "count", "sum", "average", "orders", "breakdown"
         )
         has_data_indicator = any(
@@ -1240,18 +1270,15 @@ class ChatService:
 
             analysis_prompt = f"""You are an evidence-grounded data analyst.
 
-Analyze the connected database schema and answer the user's question directly using ONLY the provided tables and columns.
-
+Analyze the connected schema and answer the user's question directly using ONLY the provided tables and columns.
 REQUIRED FORMAT:
 Executive Summary:
-[1-2 sentences summarizing what comparative or analytical evaluations this source supports based on available tables and columns]
-
+[1-2 sentences summarizing which analytics this source supports based on available tables and columns]
 Analytics We Can Build:
 - [Bullet points of specific analytics, rankings, aggregations, or trends strictly supported by available columns]
 
 Data Limitations:
-[1-2 sentences explicitly stating that commercial, revenue, customer growth, or sales analyses cannot be supported unless those fields physically exist in the schema]
-
+[State that revenue/growth/sales analyses are unsupported unless those fields physically exist in the schema]
 RULES:
 1. Ground every point strictly in the SCHEMA INVENTORY. Do NOT invent tables or columns.
 2. Do NOT provide speculative business advice, sales consulting, or unrequested action plans.
@@ -1266,7 +1293,7 @@ USER QUESTION:
 {question}
 """.strip()
 
-                     
+
             _check_cancelled()
             direct_answer = self.llm_provider.generate_text(
                 prompt=analysis_prompt,
@@ -1341,7 +1368,14 @@ USER QUESTION:
         source_dialect = (active_source.type or "postgres").lower()
 
         # Check if question is a multi-domain pattern question
-        pattern_triggers = ["unusual pattern", "patterns", "outliers across", "cross-domain", "anomalies across", "overview across"]
+        pattern_triggers = [
+            "unusual pattern",
+            "patterns",
+            "outliers across",
+            "cross-domain",
+            "anomalies across",
+            "overview across",
+        ]
         is_pattern_question = any(term in question.lower() for term in pattern_triggers) or decision.intent == "hybrid"
 
         if is_pattern_question:
@@ -1696,13 +1730,14 @@ USER QUESTION:
                     log.warning("domain_doc_fallback_synthesis_failed", error=str(doc_synth_err))
 
             log.info("sql_genuinely_unanswerable", question=question, database=db_name)
-            
+
             fallback_answer = (
                 f"This question cannot be answered using the tables and columns available in **{db_name}**.\n\n"
                 f"The database does not contain fields or operational indicators related to this request.\n\n"
                 "**To query this data:**\n"
                 "- Ensure your question refers to concepts present in your database tables.\n"
-                "- Or define a custom metric/synonym in your **Business Glossary** to connect this term to specific database columns."
+                "- Or define a custom metric/synonym in your **Business Glossary** "
+                "to connect this term to specific database columns."
             )
             title = "Query Cannot Be Answered"
             intent_type = "data"
@@ -1776,14 +1811,14 @@ USER QUESTION:
             validated_sql,
             source=active_source,
         )
-        
+
         # 6b. One error-driven Ollama correction attempt
         if execution_error:
             log.warning(
                 "sql_execution_failed_triggering_refinement",
                 failed_sql=validated_sql,
                 error=execution_error,
-            ) 
+            )
 
             _check_cancelled()
             refined_raw_sql = self.llm_provider.refine_sql(
@@ -1803,8 +1838,8 @@ USER QUESTION:
                 raise RuntimeError(
                     "The SQL could not be corrected from the available schema. "
                     f"Original database error: {execution_error}"
-                ) 
-        
+                )
+
             _check_cancelled()
             (
                 retry_data,
@@ -1869,8 +1904,7 @@ USER QUESTION:
             domain_context=domain_context_str,
         )
 
-        format_date = lambda d: d.strftime("%d %b %Y, %I:%M %p")
-        generated_at = format_date(datetime.now(timezone.utc))
+        generated_at = datetime.now(timezone.utc).strftime("%d %b %Y, %I:%M %p")
 
         log.info(
             "chat_sql_processed",

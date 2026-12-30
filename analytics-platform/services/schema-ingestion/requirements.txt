@@ -24,6 +24,8 @@ asgi-correlation-id>=4.3.1
 python-multipart
 sqlglot>=25.0                  # SQL AST parser & dialect validator
 pandas>=2.2                    # Excel data processing (BSD-3-Clause)
+numpy>=2.1                     # required by StrategyService trend/anomaly stats
+scipy>=1.11                    # statistical trend/anomaly/correlation analysis for StrategyService
 openpyxl>=3.1                  # Excel file reader engine (MIT)
 google-genai
 snowflake-sqlalchemy>=1.6.0

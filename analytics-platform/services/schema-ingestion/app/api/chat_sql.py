@@ -2,24 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import json
-from fastapi.responses import StreamingResponse
-
+import threading
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, verify_user_has_source_access, verify_user_has_domain_access
-import threading
-from datetime import datetime, timezone
-from app.chat_sql.chat_service import ChatService, SourceNotFoundError, GenerationCancelled
+from app.api.deps import get_current_user, verify_user_has_domain_access, verify_user_has_source_access
+from app.chat_sql.chat_service import ChatService, GenerationCancelled, SourceNotFoundError
 from app.chat_sql.llm_provider import LLMTimeoutError, LLMUnavailableError
 from app.db import get_session
-from app.models import User, Conversation, ConversationMessage
-
+from app.models import Conversation, ConversationMessage, User
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/v1/chat", tags=["ask-ai-sql"])
@@ -60,6 +58,7 @@ class SQLQueryResponse(BaseModel):
     visualization: str = "text"
     title: str
     recommended_visualization: dict[str, Any] = Field(default_factory=dict)
+    charts: list[dict[str, Any]] = Field(default_factory=list)
     follow_up_questions: list[str] = Field(default_factory=list)
 
     execution_time_ms: float = 0.0
@@ -101,12 +100,6 @@ def generate_sql_from_question(
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="The AI model timed out while processing the request.",
-        ) from exc
-
-    except LLMUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The AI model is currently unavailable.",
         ) from exc
 
     except LLMUnavailableError as exc:
@@ -190,11 +183,19 @@ async def generate_sql_from_question_stream(
         yield f"data: {json.dumps({'type': 'meta', 'conversation_id': str(conversation_id)})}\n\n"
 
         # Event 1: Initial status update (sent to UI immediately in ~20ms)
-        yield f"data: {json.dumps({'type': 'status', 'stage': 'planning', 'message': 'Analyzing question & schema context...'})}\n\n"
+        yield "data: " + json.dumps({
+            "type": "status",
+            "stage": "planning",
+            "message": "Analyzing question & schema context...",
+        }) + "\n\n"
         await asyncio.sleep(0.05)
 
         # Event 2: Execution stage status
-        yield f"data: {json.dumps({'type': 'status', 'stage': 'executing', 'message': 'Generating & running SQL on warehouse...'})}\n\n"
+        yield "data: " + json.dumps({
+            "type": "status",
+            "stage": "executing",
+            "message": "Generating & running SQL on warehouse...",
+        }) + "\n\n"
         await asyncio.sleep(0.05)
 
         try:

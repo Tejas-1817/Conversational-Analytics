@@ -327,16 +327,16 @@ class AnswerSynthesizer:
 Return only a direct answer to the User Question.
 
 Rules:
+- Keep the answer under 200 words.
 - Start with the answer in the first sentence.
-- Use concise bullet points (up to 10 items when listing Top-N or multi-row results, otherwise at most 3 bullets).
+- Use at most 8 bullet points total.
+- For Top-N questions, list up to 8 items.
+- For row-level list results where a table/DataGrid is shown, do NOT enumerate every row; give the total count, key matching fields, and up to 5 representative examples.
 - Use only facts present in QUERY RESULT DATA.
-- Do not add an executive summary, recommendations, next steps, strategy,
-  background explanation, SQL explanation, definitions, related metrics,
-  caveats, or follow-up questions unless explicitly requested.
+- Do not add an executive summary, recommendations, next steps, strategy, background explanation, SQL explanation, definitions, related metrics, caveats, or follow-up questions unless explicitly requested.
 - Do not repeat the question.
-- Do not use headings.
-- If the result does not answer the question, say what is unavailable in
-  one short sentence.
+- Do not use Markdown headings or report-style sections.
+- If the result does not answer the question, say what is unavailable in one short sentence.
 """
 
         elif analysis_mode in {"strategic", "hybrid"}:
@@ -437,19 +437,42 @@ FINAL ANSWER:"""
             )
 
             if analysis_mode == "standard":
+                candidate = generated_answer or ""
+                candidate_lines = [
+                    line.strip()
+                    for line in candidate.splitlines()
+                    if line.strip()
+                ]
+                candidate_bullets = sum(
+                    line.startswith(("- ", "* ", "• "))
+                    for line in candidate_lines
+                )
+                candidate_words = len(candidate.split())
+                candidate_lower = candidate.lower()
+                forbidden_marker = next(
+                    (
+                        marker
+                        for marker in DIRECT_MODE_FORBIDDEN_MARKERS
+                        if marker in candidate_lower
+                    ),
+                    None,
+                )
+
                 validated_answer = _validate_direct_answer(generated_answer)
                 if validated_answer is None:
-                    log.warning(                        
-            "direct_answer_validation_failed_using_deterministic_fallback",            
-                        generated_chars=len(generated_answer or ""),
+                    log.warning(
+                        "direct_answer_validation_failed_using_deterministic_fallback",
+                        generated_chars=len(candidate),
+                        word_count=candidate_words,
+                        bullet_count=candidate_bullets,
+                        forbidden_marker=forbidden_marker,
+                        answer_preview=candidate[:500],
                     )
                     return _deterministic_answer(
                         question=question,
                         result_data=result_data,
                     )
                 return validated_answer
-
-            return generated_answer
 
         except Exception as exc:
             log.warning(
